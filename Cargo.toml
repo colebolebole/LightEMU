@@ -1,0 +1,19 @@
+[workspace]
+members = ["core", "android/importer"]
+
+[package]
+name = "lightemu"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+description = "Runs the Samsung Galaxy Light (SGH-T399) firmware on a PC"
+
+[dependencies]
+lightemu-core = { path = "core" }
+eframe = "0.38"
+rfd = "0.18"
+flate2 = "1"
+
+[profile.release]
+opt-level = 3
+strip = true

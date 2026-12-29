@@ -1,0 +1,13 @@
+[package]
+name = "lightemu-importer"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+description = "lightemu-core for the Android app"
+
+[lib]
+name = "importer"
+crate-type = ["staticlib"]
+
+[dependencies]
+lightemu-core = { path = "../../core" }

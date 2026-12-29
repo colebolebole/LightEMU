@@ -1,0 +1,81 @@
+# LightEMU: replaces the T399's init.universal_garda.rc on the emulated board.
+on early-init
+    mkdir /efs 0771 radio system
+    mount tmpfs tmpfs /efs mode=0771,uid=1001,gid=1000
+    symlink /dev/goldfish_pipe /dev/android_pipe
+    symlink /dev/goldfish_pipe /dev/qemu_pipe
+on init
+    mkdir /mnt/shell/emulated 0700 shell shell
+    mkdir /storage 0555 root root
+    mkdir /storage/emulated 0555 root root
+    export EXTERNAL_STORAGE /storage/emulated/legacy
+    export EMULATED_STORAGE_SOURCE /mnt/shell/emulated
+    export EMULATED_STORAGE_TARGET /storage/emulated
+    symlink /storage/emulated/legacy /sdcard
+    symlink /storage/emulated/legacy /mnt/sdcard
+    symlink /storage/emulated/legacy /storage/sdcard0
+    symlink /mnt/shell/emulated/0 /storage/emulated/legacy
+on fs
+    mount_all /fstab.ranchu
+    setprop ro.crypto.fuse_sdcard true
+on post-fs-data
+    mkdir /data/media 0770 media_rw media_rw
+    setprop vold.post_fs_data_done 1
+    mkdir /data/misc/wifi 0770 wifi system
+    mkdir /data/misc/wifi/sockets 0770 wifi wifi
+    mkdir /data/system 0771 system system
+    mkdir /data/log 0775 system log
+    mkdir /data/anr 0775 system system
+# Samsung lets an app keep only 0.5 to 2 MB of spare memory, which makes Dalvik collect garbage all the
+# time, and that is slow here. These are Android's own values for phones with 1 GB.
+on early-boot
+    setprop dalvik.vm.heapstartsize 8m
+    setprop dalvik.vm.heapminfree 2m
+    setprop dalvik.vm.heapmaxfree 8m
+on boot
+    setprop net.eth0.gw 10.0.2.2
+    setprop net.eth0.dns1 10.0.2.3
+    setprop net.gprs.local-ip 10.0.2.15
+    setprop ro.radio.use-ppp no
+    start qemud
+    start goldfish-setup
+service goldfish-setup /system/bin/sh /system/etc/init.goldfish.sh
+    user root
+    group root
+    oneshot
+service qemu-props /lightemu/qemu-props
+    class core
+    user root
+    group root
+    oneshot
+service qemud /lightemu/qemud
+    socket qemud    stream 666
+    oneshot
+service sdcard /lightemu/sdcard /data/media /mnt/shell/emulated 1023 1023
+    class late_start
+    oneshot
+service leclock /system/bin/sh /lightemu/clock.sh
+    class core
+    user root
+    group root
+    oneshot
+service lehost /system/bin/sh /lightemu/host.sh
+    class core
+    user root
+    group root
+    oneshot
+service ril-daemon /lightemu/rild
+    class main
+    socket rild stream 660 root radio
+    socket rild-debug stream 660 radio system
+    user root
+    group radio cache inet misc audio sdcard_rw log
+service TvoutService_C /system/bin/bintvoutservice
+    class main
+    user system
+    group graphics
+service lelogd /lightemu/lelogd
+    oneshot
+    class core
+    user root
+    group root

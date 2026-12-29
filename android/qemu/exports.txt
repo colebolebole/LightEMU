@@ -1,0 +1,1 @@
+{ global: Java_org_lightemu_Engine_*; lightemu_run; local: *; };

@@ -1,0 +1,3 @@
+Made by Google's emugen (Apache 2.0) from the .in, .attrib and .types files in android-emugl, branch emu-2.7-release of
+https://android.googlesource.com/platform/external/qemu: `emugen -D gen -i host/libs/<name>_dec <name>` for gles1, gles2
+and renderControl. In renderControl.in, "GL_ENRTY" on the first line was corrected to "GL_ENTRY".

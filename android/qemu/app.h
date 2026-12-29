@@ -1,0 +1,37 @@
+/* Between the devices and app.c. SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef LIGHTEMU_APP_H
+#define LIGHTEMU_APP_H
+
+struct ANativeWindow;
+
+/* x and y count the T399's pixels. id tells a finger from the others for as long as it is down. */
+typedef struct { int32_t id, x, y; } Finger;
+#define MAX_FINGERS 10
+
+/* With the big lock held. Codes are Linux's KEY_... */
+void goldfish_touch(const Finger *fingers, int n); /* all that are down now */
+void goldfish_key(int code, bool down);
+/* A line for guest/host.sh. False if it does not listen yet. */
+bool pipe_tell_guest(const char *line);
+/* A socket whose other end sends files as guest/receive.c wants them. Takes it over. */
+void pipe_files(int fd);
+
+/* On any thread. */
+void pipe_set_window(struct ANativeWindow *window);
+int pipe_frames(void); /* how many the guest has shown */
+
+/* What the user does. Before the guest runs, it has no effect; app_files then leaves the socket to the caller. */
+void app_touch(const Finger *fingers, int n);
+void app_key(int code, bool down);
+void app_running(bool on);
+void app_off(void);
+void app_call(const char *number);
+void app_hang_up(void);
+void app_text(const char *pdu);
+bool app_files(int fd);
+
+int lightemu_run(int argc, char **argv);
+/* The platform's own part: called once, before the guest runs. */
+void platform_started(void);
+
+#endif

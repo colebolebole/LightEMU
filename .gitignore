@@ -1,0 +1,10 @@
+/target
+/engine
+/firmware
+/phone
+/android/dl
+/android/src
+/android/out
+/android/avd
+/android/app/key.jks
+/dist
