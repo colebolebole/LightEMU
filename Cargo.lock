@@ -1765,7 +1765,7 @@ dependencies = [
 
 [[package]]
 name = "lightemu"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "eframe",
  "flate2",
@@ -1775,7 +1775,7 @@ dependencies = [
 
 [[package]]
 name = "lightemu-core"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "flate2",
  "md-5",
@@ -1784,7 +1784,7 @@ dependencies = [
 
 [[package]]
 name = "lightemu-importer"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "lightemu-core",
 ]

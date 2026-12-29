@@ -15,6 +15,7 @@
 #include "qemu/timer.h"
 #include "hw/core/cpu.h"
 #include "app.h"
+#include "audio.h"
 #include "modem.h"
 
 #define EXPORT __attribute__((visibility("default")))
@@ -52,6 +53,10 @@ ENGINE(void, files)(JNIEnv *env, jclass c, jint fd)
         close(fd);
     }
 }
+ENGINE(jboolean, sounds)(JNIEnv *env, jclass c) { return audio_sounds(); }
+ENGINE(void, askMusic)(JNIEnv *env, jclass c) { app_ask_music(); }
+ENGINE(jint, music)(JNIEnv *env, jclass c) { return pipe_music(); }
+ENGINE(void, wake)(JNIEnv *env, jclass c) { app_wake(); }
 ENGINE(jint, frames)(JNIEnv *env, jclass c) { return pipe_frames(); }
 
 /* When this returns, the engine no longer draws on the surface it had before. */

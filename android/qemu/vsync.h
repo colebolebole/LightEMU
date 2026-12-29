@@ -10,5 +10,6 @@ void vsync_free(Vsync *v);
 void vsync_send(Vsync *v, const uint8_t *data, size_t size);
 size_t vsync_receive(Vsync *v, uint8_t *data, size_t size);
 bool vsync_pending(Vsync *v);
+void vsync_seen(bool seen); /* on any thread: whether anyone sees the pictures (Android) */
 
 #endif

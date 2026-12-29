@@ -39,6 +39,13 @@ struct Audio {
     bool playing, broken, quit; /* the output: is open, has gone (headphones, say), is to end */
 };
 
+static bool sounds;
+
+bool audio_sounds(void)
+{
+    return qatomic_read(&sounds);
+}
+
 /* With the lock held: fills `to`, and says whether the guest is to be told that there is room. */
 static bool take(Audio *a, uint8_t *to, size_t size)
 {
@@ -113,6 +120,7 @@ static void *work(void *opaque)
     while (!a->quit) {
         if (s && (a->broken || a->silent > IDLE)) {
             a->playing = a->broken = false;
+            qatomic_set(&sounds, false);
             qemu_mutex_unlock(&a->lock);
             output_close(s); /* waits for `play` */
             s = NULL;
@@ -124,6 +132,7 @@ static void *work(void *opaque)
             s = output_open(play, gone, a);
             qemu_mutex_lock(&a->lock);
             a->playing = s;
+            qatomic_set(&sounds, a->playing);
             if (!s) {
                 /* Take the sound at the right speed all the same, or the guest would wait for ever. */
                 for (int i = 0; i < 100 && !a->quit; i++) {
@@ -141,6 +150,7 @@ static void *work(void *opaque)
             qemu_cond_wait(&a->cond, &a->lock);
         }
     }
+    qatomic_set(&sounds, false);
     qemu_mutex_unlock(&a->lock);
     if (s) {
         output_close(s);

@@ -9,6 +9,7 @@ Audio *audio_new(void (*wake)(void *), void *owner);
 void audio_free(Audio *a);
 size_t audio_send(Audio *a, const uint8_t *data, size_t size); /* how much was taken */
 bool audio_room(Audio *a);
+bool audio_sounds(void); /* on any thread: something plays, or did until a few seconds ago */
 
 /* ---- This device's own output, for audio.c ---- */
 

@@ -13,12 +13,15 @@ void goldfish_touch(const Finger *fingers, int n); /* all that are down now */
 void goldfish_key(int code, bool down);
 /* A line for guest/host.sh. False if it does not listen yet. */
 bool pipe_tell_guest(const char *line);
+/* Asks guest/host.sh whether a music player is at work: see pipe_music. */
+void pipe_ask_music(void);
 /* A socket whose other end sends files as guest/receive.c wants them. Takes it over. */
 void pipe_files(int fd);
 
 /* On any thread. */
 void pipe_set_window(struct ANativeWindow *window);
 int pipe_frames(void); /* how many the guest has shown */
+int pipe_music(void);  /* the answer to app_ask_music: 1 or 0, or -1 until it comes */
 
 /* What the user does. Before the guest runs, it has no effect; app_files then leaves the socket to the caller. */
 void app_touch(const Finger *fingers, int n);
@@ -29,6 +32,8 @@ void app_call(const char *number);
 void app_hang_up(void);
 void app_text(const char *pdu);
 bool app_files(int fd);
+void app_ask_music(void);
+void app_wake(void); /* lights the guest's screen */
 
 int lightemu_run(int argc, char **argv);
 /* The platform's own part: called once, before the guest runs. */

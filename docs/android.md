@@ -2,7 +2,7 @@
 
 State (2026-12-29): there is an app, and it runs on a real phone (OnePlus, Android 17). It sets the T399 up from the
 two packages, shows its screen, plays its sound, passes on touch and the keys Power, Menu, Home and Back, pauses while another app is in
-front, and turns off cleanly. Not there yet: the microphone, the phone's battery state, keys for the T399's own volume.
+front (but not its music), and turns off cleanly. Not there yet: the microphone, the phone's battery state, keys for the T399's own volume.
 
 In the app on that phone: setting up 8 s; the very first start 108 s; a later start about 15 s to the lock screen; swiping
 between home pages 39 and 48 frames a second (as SurfaceFlinger counts them), 2.5 minutes after the very first start. Android
@@ -197,6 +197,13 @@ module avoids guessing the fields that Samsung added to Android's structures. `g
 up to 200 ms after gaps. After 3 seconds of silence it gives the output back. `LIGHTEMU_SOUND=<file>` records what is played.
 Checked: a tone of 20 s took 20.0 s and had no gaps, on the test device; no dropouts counted on the phone. While the T399
 starts, its jingle can have gaps. `guest/host.sh` once sets the T399's volume to the maximum; the phone's keys do the rest.
+
+Behind other apps the T399 pauses, unless it plays music (`Music.java`). Sound alone is not enough, or a game would run on without its
+player. So `host.sh` looks in `dumpsys audio`: with a music player, the same app has the audio focus and the media buttons. (A service in
+the foreground is no sign: Samsung's player has none while one looks at it.) While music plays, the app holds a wake lock and the
+phone's audio focus: a call pauses the T399 until it is over, another player pauses it for good. It also pauses after 15 seconds without
+sound. Nobody sees the pictures then, so the T399 gets only 2 beats a second for drawing (`vsync.c`): 12 to 20 % of one core on the test
+device.
 
 ### Names
 

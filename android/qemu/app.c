@@ -15,7 +15,7 @@
 
 /* What the app asks for, in order. QEMU's own thread does it. */
 typedef struct {
-    enum { DO_TOUCH, DO_KEY, DO_RUN, DO_OFF, DO_CALL, DO_HANG_UP, DO_TEXT, DO_FILES } what;
+    enum { DO_TOUCH, DO_KEY, DO_RUN, DO_OFF, DO_CALL, DO_HANG_UP, DO_TEXT, DO_FILES, DO_ASK_MUSIC, DO_WAKE } what;
     int a, b, c;
     char *text; /* or fingers, or NULL */
 } Request;
@@ -74,6 +74,12 @@ static void serve(void *opaque)
         case DO_FILES:
             pipe_files(r->a);
             break;
+        case DO_ASK_MUSIC:
+            pipe_ask_music();
+            break;
+        case DO_WAKE:
+            pipe_tell_guest("wake\n");
+            break;
         }
     }
 }
@@ -114,6 +120,8 @@ void app_off(void) { request(DO_OFF, 0, 0, 0); }
 void app_call(const char *number) { request_text(DO_CALL, 0, 0, 0, g_strdup(number)); }
 void app_hang_up(void) { request(DO_HANG_UP, 0, 0, 0); }
 void app_text(const char *pdu) { request_text(DO_TEXT, 0, 0, 0, g_strdup(pdu)); }
+void app_ask_music(void) { request(DO_ASK_MUSIC, 0, 0, 0); }
+void app_wake(void) { request(DO_WAKE, 0, 0, 0); }
 bool app_files(int fd) { return request_text(DO_FILES, fd, 0, 0, NULL); }
 
 __attribute__((visibility("default"))) int lightemu_run(int argc, char **argv)

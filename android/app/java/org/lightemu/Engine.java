@@ -21,6 +21,13 @@ final class Engine {
     static native void call(String number);
     static native void hangUp();
     static native void text(String pdu);
+    /** Whether something plays, or did until a few seconds ago. */
+    static native boolean sounds();
+    /** Asks the T399 whether a music player is at work. The answer comes to music(): 1 or 0, and -1 until then. */
+    static native void askMusic();
+    static native int music();
+    /** Lights the T399's screen if it is dark. */
+    static native void wake();
     /** Takes the socket over. */
     static native void files(int fd);
 }

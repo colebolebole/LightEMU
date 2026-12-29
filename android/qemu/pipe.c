@@ -216,8 +216,15 @@ static void app_close(void *c)
     props_close(c);
 }
 
+static int music;
+
 static size_t app_send(void *c, const void *data, size_t size)
 {
+    const char *m = g_strstr_len(data, size, "music ");
+
+    if (m && m + 6 < (const char *)data + size) {
+        qatomic_set(&music, m[6] == '1');
+    }
     if (g_strstr_len(data, size, "off")) { /* its disks are written */
         qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);
     }
@@ -232,6 +239,19 @@ bool pipe_tell_guest(const char *line)
     g_byte_array_append(((Messages *)app_pipe->conn)->out, (const uint8_t *)line, strlen(line));
     pipe_wake(app_pipe);
     return true;
+}
+
+void pipe_ask_music(void)
+{
+    qatomic_set(&music, -1);
+    if (!pipe_tell_guest("music\n")) {
+        qatomic_set(&music, 0);
+    }
+}
+
+int pipe_music(void)
+{
+    return qatomic_read(&music);
 }
 
 /* ---- Files: what the app and guest/receive.c say to each other passes through ---- */
@@ -646,6 +666,7 @@ static struct ANativeWindow *early_window;
 
 void pipe_set_window(struct ANativeWindow *window)
 {
+    vsync_seen(window);
     g_mutex_lock(&window_lock);
     if (render) {
         render->show(window);

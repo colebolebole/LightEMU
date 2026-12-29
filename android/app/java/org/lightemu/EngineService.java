@@ -23,6 +23,8 @@ import java.io.IOException;
 public final class EngineService extends Service {
     static final String OFF = "org.lightemu.OFF";
     private boolean started;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Music music = new Music(this, main);
 
     /** Whether the T399 is on, also when another process of ours turned it on. */
     static boolean runs(Context c) {
@@ -56,7 +58,7 @@ public final class EngineService extends Service {
             if (s != null) s.release();
         }
         @Override public int frames() { return Engine.frames(); }
-        @Override public void running(boolean on) { Engine.running(on); }
+        @Override public void running(boolean on) { main.post(() -> { if (on) music.front(); else music.behind(); }); }
         @Override public void touch(int[] fingers) { Engine.touch(fingers); }
         @Override public void key(int code, boolean down) { Engine.key(code, down); }
         @Override public void off() { turnOff(); }
@@ -75,8 +77,9 @@ public final class EngineService extends Service {
 
     /** The T399 writes its files and says goodbye, which ends this process. If it hangs, we do not wait for ever. */
     private void turnOff() {
+        main.post(music::end);
         Engine.off();
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+        main.postDelayed(() -> {
             say(new Phone(this).file("engine.log").getPath(), "it did not answer\noff", true);
             Process.killProcess(Process.myPid());
         }, 15_000);
@@ -94,7 +97,7 @@ public final class EngineService extends Service {
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent off = PendingIntent.getService(this, 1, new Intent(this, EngineService.class).setAction(OFF), PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, "on").setSmallIcon(R.drawable.small).setContentTitle("The T399 is on")
-            .setContentText("It pauses while you use other apps.").setContentIntent(open).setOngoing(true)
+            .setContentText("It pauses while you use other apps, unless it plays music.").setContentIntent(open).setOngoing(true)
             .addAction(new Notification.Action.Builder(null, "Turn off", off).build()).build();
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         else startForeground(1, n);

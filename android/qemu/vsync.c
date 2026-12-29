@@ -35,6 +35,13 @@ struct Vsync {
     bool asked;         /* the screen will call; only for the thread */
 };
 
+static bool unseen;
+
+void vsync_seen(bool seen)
+{
+    qatomic_set(&unseen, !seen);
+}
+
 static void beat(int64_t time, void *opaque)
 {
     Vsync *v = opaque;
@@ -123,7 +130,7 @@ static void *vsync_run(void *opaque)
 
     setpriority(PRIO_PROCESS, 0, -10);
     for (;;) {
-        bool rest;
+        bool rest, asked = v->asked;
 
         qemu_mutex_lock(&v->lock);
         while (!v->on && !v->closed) {
@@ -139,6 +146,14 @@ static void *vsync_run(void *opaque)
         }
         qemu_mutex_unlock(&v->lock);
         if (rest) {
+            continue;
+        }
+        if (qatomic_read(&unseen)) { /* it plays music behind another app: hardly draw, to save power */
+            for (int i = 0; i < 10 && qatomic_read(&unseen); i++) {
+                g_usleep(50000);
+            }
+            beat(g_get_monotonic_time() * 1000, v);
+            v->asked = asked; /* the screen's call may still come */
             continue;
         }
         if (screen && !v->asked) {

@@ -150,7 +150,7 @@ public final class MainActivity extends Activity implements PhoneView.Listener, 
         text(p, "Firmware " + build, 15, 0xFF9FB0BF, 2);
         button(p, "Turn on", Look.MAIN, 40, this::turnOn);
         text(p, "The very first start takes 3 to 5 minutes, later ones about half a minute. The T399 pauses while you use "
-            + "another app.\n\nCalls and messages do not reach anyone. That includes emergency calls.", 14, 0xFF9FB0BF, 16);
+            + "another app, unless it plays music.\n\nCalls and messages do not reach anyone. That includes emergency calls.", 14, 0xFF9FB0BF, 16);
         if (problem != null) text(p, problem, 14, 0xFFFFB4AB, 24);
         button(p, "Remove the T399", Look.QUIET, 48, this::remove);
     }

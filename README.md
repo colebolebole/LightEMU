@@ -9,9 +9,9 @@ Not connected with Samsung, T-Mobile or Google. Their names are only used to say
 
 From the [latest release](https://github.com/colebolebole/LightEMU/releases/latest):
 
-- **Windows 10 or 11, 64 bit:** unpack `LightEMU-1.0.1-windows.zip` and follow `READ ME FIRST.txt` in it. Two packages from Google go into its
+- **Windows 10 or 11, 64 bit:** unpack `LightEMU-1.1.0-windows.zip` and follow `READ ME FIRST.txt` in it. Two packages from Google go into its
   `engine` folder ([below](#the-engine-folder)).
-- **Android 10 or later, 64-bit ARM:** install `LightEMU-1.0.1-android.apk`. The app asks for the firmware and offers to fetch what it needs from Google.
+- **Android 10 or later, 64-bit ARM:** install `LightEMU-1.1.0-android.apk`. The app asks for the firmware and offers to fetch what it needs from Google.
   It needs a fast phone: it has been tried on one only, with a Snapdragon SM8850.
 
 Both need the firmware package of the SGH-T399 (about 0.9 GB) and about 4 GB of space. Neither program is signed by a known publisher, so Windows and
@@ -32,7 +32,7 @@ From a terminal: `lightemu import <file>`, `lightemu run [--headless] [--put <fi
 
 ## What works, and what does not
 
-Works: setup, lock screen, TouchWiz, stock apps, touch, GPU graphics at up to 60 frames a second, sound, internet through an emulated
+Works: setup, lock screen, TouchWiz, stock apps, touch, GPU graphics at up to 60 frames a second, sound (on Android also behind other apps, for music), internet through an emulated
 4G connection, internal storage, installing APKs that support 32-bit ARM and Android 4.2.
 
 Does not: real calls and texts (outgoing calls only ring, texts are refused), Wi-Fi,
