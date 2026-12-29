@@ -1,10 +1,12 @@
 package org.lightemu;
 
+import android.app.ActivityManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
@@ -21,6 +23,14 @@ import java.io.IOException;
 public final class EngineService extends Service {
     static final String OFF = "org.lightemu.OFF";
     private boolean started;
+
+    /** Whether the T399 is on, also when another process of ours turned it on. */
+    static boolean runs(Context c) {
+        // Only for an app's own services does this still answer, and that is what we ask about.
+        for (ActivityManager.RunningServiceInfo s : c.getSystemService(ActivityManager.class).getRunningServices(100))
+            if (s.service.getClassName().equals(EngineService.class.getName()) && s.started && s.pid != 0) return true;
+        return false;
+    }
 
     private final IEngine.Stub engine = new IEngine.Stub() {
         @Override public void start() {

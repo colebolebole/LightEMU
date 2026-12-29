@@ -3,7 +3,7 @@ members = ["core", "android/importer"]
 
 [package]
 name = "lightemu"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 license = "MIT"
 description = "Runs the Samsung Galaxy Light (SGH-T399) firmware on a PC"

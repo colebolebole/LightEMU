@@ -66,6 +66,7 @@ public final class MainActivity extends Activity implements PhoneView.Listener, 
         super.onCreate(b);
         setVolumeControlStream(AudioManager.STREAM_MUSIC); // the volume keys, also while nothing plays
         phone = new Phone(this);
+        on |= EngineService.runs(this); // Android may have ended this process, but not the engine's
         if (on) turnOn(); else showStart(null);
     }
 
