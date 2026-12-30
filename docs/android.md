@@ -282,8 +282,8 @@ in `modem.h`), and `OtherSide.java`, in the engine's process, looks the number u
   numbers cannot be entered, and that entry does not count for them.
 
 Android sends all parts of a long text but the last with a request that the reference radio driver does not know, so they always failed.
-`guest/ril.c`, preloaded into `rild`, makes ordinary ones of them. The Windows version has that too, but no numbers that answer yet: without a
-listener the modem refuses all texts.
+`guest/ril.c`, preloaded into `rild`, makes ordinary ones of them. On Windows `src/answers.rs`
+does what the two Java classes do here.
 
 ### Kernel
 

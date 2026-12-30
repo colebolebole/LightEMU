@@ -1,10 +1,10 @@
 //! The phone on disk, and the engine (windows/engine, android/qemu) that runs it.
-use crate::{setup, sms};
+use crate::{answers::{OtherSide, Store}, setup, sms};
 use lightemu_core::{google_from, kernel_update, mkfs, prepare, ramdisk_update, Google, Progress, Res};
 use std::{
     fs, io::{BufRead, BufReader, Read, Write}, net::TcpListener, path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
-    sync::{atomic::{AtomicBool, AtomicU8, Ordering}, Arc, Mutex},
+    sync::{atomic::{AtomicBool, AtomicU8, Ordering}, mpsc::{channel, Sender}, Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -56,6 +56,8 @@ impl Phone {
 
     fn engine(&self, p: &str) -> PathBuf { self.root.join("engine").join(p) }
     fn file(&self, p: &str) -> PathBuf { self.root.join("phone").join(p) }
+    /// The numbers that answer the T399. A factory reset leaves them.
+    pub fn answers(&self) -> Store { Store::new(self.file("answers")) }
     pub fn log(&self) -> PathBuf { self.file("emulator.log") }
     pub fn installed(&self) -> bool { self.file("ready").is_file() }
 
@@ -170,11 +172,16 @@ impl Phone {
 
         let state = Arc::new(State {
             input: Mutex::new(child.stdin.take().ok_or("no input pipe")?), modem: AtomicU8::new(0), off: AtomicBool::new(false),
+            asked: Mutex::new(None), other: OtherSide::new(self.answers()),
         });
+        let remote = Remote { phone: self.clone(), port, state: state.clone() };
         let (told, out) = (state.clone(), child.stdout.take().ok_or("no output pipe")?);
         std::thread::spawn(move || for l in BufReader::new(out).lines().map_while(Result::ok) {
             if let Some(n) = l.strip_prefix("modem ") { told.modem.store(n.parse().unwrap_or(0), Ordering::Relaxed); }
             if l == "off" { told.off.store(true, Ordering::Relaxed); }
+            if let Some(what) = l.strip_prefix("told ") { told.other.told(what, &remote); }
+            if l == "played" { told.other.played(&remote); }
+            if let Some(can) = l.strip_prefix("can ") && let Some(a) = told.asked.lock().ok().and_then(|mut a| a.take()) { let _ = a.send(can == "1"); }
         });
         Ok(Running { phone: self.clone(), child, port, state, _lock: lock })
     }
@@ -189,7 +196,12 @@ impl Phone {
 }
 
 /// What the engine and we tell each other: see windows/engine/win.c.
-struct State { input: Mutex<ChildStdin>, modem: AtomicU8, off: AtomicBool }
+struct State {
+    input: Mutex<ChildStdin>, modem: AtomicU8, off: AtomicBool,
+    /// Who waits for the engine's "can".
+    asked: Mutex<Option<Sender<bool>>>,
+    other: OtherSide,
+}
 
 pub struct Running { phone: Phone, child: Child, port: u16, state: Arc<State>, _lock: fs::File }
 
@@ -218,7 +230,9 @@ pub enum Modem { None, Idle, Ringing, Busy }
 pub struct Remote { phone: Phone, port: u16, state: Arc<State> }
 
 impl Remote {
-    fn tell(&self, line: &str) -> Res<()> {
+    pub fn other(&self) -> &OtherSide { &self.state.other }
+
+    pub fn tell(&self, line: &str) -> Res<()> {
         let mut i = self.state.input.lock().map_err(|_| "the engine is gone")?;
         writeln!(i, "{line}")?;
         Ok(i.flush()?)
@@ -234,6 +248,18 @@ impl Remote {
     pub fn text(&self, from: &str, text: &str) -> Res<()> {
         for m in sms::deliver(from, text, local_time()) { self.tell(&format!("text {m}"))?; }
         Ok(())
+    }
+
+    /// Copies a sound for a number that answers, if Windows can play it. Returns its new name.
+    pub fn take_sound(&self, from: &Path) -> Res<String> {
+        let store = self.phone.answers();
+        let name = store.copy(from)?;
+        let (tx, rx) = channel();
+        *self.state.asked.lock().map_err(|_| "the engine is gone")? = Some(tx);
+        self.tell(&format!("can {}", store.path(&name).display()))?;
+        if rx.recv_timeout(Duration::from_secs(15)) == Ok(true) { return Ok(name); }
+        let _ = fs::remove_file(store.path(&name));
+        Err("Windows cannot play that file.".into())
     }
 
     /// Puts files into the phone's Download folder. Returns how many arrived, and why others did not.

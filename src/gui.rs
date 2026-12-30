@@ -1,4 +1,4 @@
-use crate::{phone::{Modem, Phone, Running}, setup, sms};
+use crate::{answers::{self, Answer}, phone::{Modem, Phone, Running}, setup, sms};
 use lightemu_core::{Progress, Res};
 use eframe::egui::{self, Color32, RichText};
 use std::{path::PathBuf, sync::mpsc::{channel, Receiver}, thread, time::{Duration, Instant}};
@@ -13,6 +13,12 @@ struct Form { open: Option<Kind>, number: String, from: String, text: String, wr
 #[derive(Clone, Copy, PartialEq)]
 enum Kind { Call, Text }
 
+/// The page with the numbers that answer.
+struct Answering { all: Vec<Answer>, edit: Option<Edit>, wrong: Option<String> }
+
+/// One of them: which, or None if it is new, and what it becomes.
+struct Edit { which: Option<usize>, now: Answer, sound: Option<Receiver<Res<(String, String)>>> }
+
 struct App {
     phone: Phone,
     running: Option<Running>,
@@ -22,6 +28,7 @@ struct App {
     job: Option<Job>,
     note: Option<(bool, String)>,
     form: Form,
+    answering: Option<Answering>,
     confirm_reset: bool,
     /// Before the phone is set up: the firmware, and whether Google's files are to be fetched. None: still looking.
     firmware: Option<PathBuf>,
@@ -39,7 +46,7 @@ pub fn run() {
     let phone = Phone::locate();
     let r = eframe::run_native("LightEMU", opts, Box::new(move |_| Ok(Box::new(App {
         phone: phone?, running: None, started: Instant::now(), up: false, boot: None, job: None,
-        note: None, form: Form::default(), confirm_reset: false,
+        note: None, form: Form::default(), answering: None, confirm_reset: false,
         firmware: None, download: None, looking: None, renew: false,
     }))));
     if let Err(e) = r {
@@ -128,7 +135,7 @@ impl App {
 
     fn stop(&mut self) {
         if let Some(mut r) = self.running.take() {
-            (self.boot, self.form.open) = (None, None);
+            (self.boot, self.form.open, self.answering) = (None, None, None);
             self.spawn(None, move || { r.stop(); Ok("The phone is off.".into()) });
         }
     }
@@ -137,7 +144,7 @@ impl App {
         if self.boot.as_ref().is_some_and(|rx| rx.try_iter().any(|up| up)) { (self.up, self.boot) = (true, None); }
         if self.running.as_mut().is_some_and(|r| !r.alive()) {
             let well = self.running.as_ref().is_some_and(|r| r.went_well());
-            (self.running, self.boot, self.form.open) = (None, None, None);
+            (self.running, self.boot, self.form.open, self.answering) = (None, None, None, None);
             self.note = Some(if well { (true, "The phone is off.".into()) }
                 else { (false, format!("The phone stopped by itself. Details: {}", self.phone.log().display())) });
         }
@@ -153,6 +160,7 @@ impl App {
     }
 
     fn body(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
+        if self.answering.is_some() { return self.answering(ui, frame); }
         ui.add_space(8.0);
         ui.heading(RichText::new("Galaxy Light").size(26.0));
         let build = if self.phone.installed() { self.phone.build() } else { "no firmware yet".into() };
@@ -245,6 +253,10 @@ impl App {
                 _ => if ui.add_enabled(modem == Modem::Idle, egui::Button::new("Fake call…")).clicked() { self.form.open(Kind::Call); },
             }
             if ui.add_enabled(modem != Modem::None, egui::Button::new("Fake text…")).clicked() { self.form.open(Kind::Text); }
+            if ui.button("Numbers that answer…").clicked() {
+                self.form.open = None;
+                self.answering = Some(Answering { all: self.phone.answers().all(), edit: None, wrong: None });
+            }
         });
         let Some(kind) = self.form.open else { return };
         let f = &mut self.form;
@@ -280,6 +292,104 @@ impl App {
                 if ui.button("Cancel").clicked() { f.open = None; }
             });
         });
+    }
+}
+
+impl App {
+    /// The numbers that answer when the phone calls or texts them, or one of them.
+    fn answering(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
+        let (store, remote) = (self.phone.answers(), self.running.as_ref().map(|r| r.remote()));
+        let (Some(page), Some(remote)) = (&mut self.answering, remote) else { return };
+        let (mut back, mut save) = (false, false);
+        ui.add_space(8.0);
+        ui.heading(RichText::new("Numbers that answer").size(22.0));
+        ui.add_space(8.0);
+        if let Some(e) = &mut page.edit {
+            if let Some(r) = e.sound.as_ref().and_then(|s| s.try_recv().ok()) {
+                e.sound = None;
+                match r { Ok(s) => (e.now.sound, e.now.sound_name) = s, Err(p) => page.wrong = Some(p.to_string()) }
+            }
+            ui.add(egui::TextEdit::singleline(&mut e.now.number).hint_text("Phone number (empty: all others)").char_limit(30));
+            ui.add_space(10.0);
+            ui.label("When the phone calls it");
+            ui.horizontal(|ui| {
+                let copying = e.sound.is_some();
+                let name = if copying { "Copying…" } else if e.now.sound.is_empty() { "Choose a sound…" } else { &e.now.sound_name };
+                if ui.add_enabled(!copying, egui::Button::new(name).truncate()).clicked()
+                    && let Some(f) = dialog(frame).add_filter("Sounds and videos", &["mp3", "wav", "m4a", "aac", "wma", "flac", "mp4", "mov", "wmv", "3gp"]).pick_file() {
+                    let ((tx, rx), remote) = (channel(), remote.clone());
+                    thread::spawn(move || {
+                        let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                        let _ = tx.send(remote.take_sound(&f).map(|s| (s, name)));
+                    });
+                    (e.sound, page.wrong) = (Some(rx), None);
+                }
+            });
+            if !e.now.sound.is_empty() && e.sound.is_none() && ui.button("Remove the sound").clicked() {
+                (e.now.sound, e.now.sound_name) = Default::default();
+            }
+            ui.label(RichText::new("It picks up after a few seconds, plays the sound and hangs up. Without a sound it rings and nobody answers.").weak().small());
+            ui.add_space(10.0);
+            ui.label("When the phone texts it");
+            ui.add(egui::TextEdit::multiline(&mut e.now.reply).hint_text("Automatic reply").desired_rows(3).char_limit(sms::LONGEST));
+            ui.label(RichText::new("Without a reply, texts to it are not sent.").weak().small());
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.add_enabled(e.sound.is_none(), egui::Button::new("Save")).clicked() {
+                    let mut now = e.now.clone();
+                    (now.number, now.reply) = (now.number.trim().into(), now.reply.trim().into());
+                    let twice = page.all.iter().enumerate().any(|(i, a)| Some(i) != e.which
+                        && (now.number.is_empty() && a.number.is_empty() || answers::same(&a.number, &now.number)));
+                    page.wrong = if !now.number.is_empty() && sms::number(&now.number).is_none() { Some("Enter a phone number.".into()) }
+                        else if answers::emergency(&now.number) { Some("Emergency numbers cannot be used.".into()) }
+                        else if twice { Some("This number is in the list already.".into()) }
+                        else if now.sound.is_empty() && now.reply.is_empty() { Some("Choose a sound, or enter a reply.".into()) }
+                        else { None };
+                    if page.wrong.is_none() {
+                        match e.which { Some(i) => page.all[i] = now, None => page.all.push(now) }
+                        save = true;
+                    }
+                }
+                if ui.button("Cancel").clicked() { back = true; }
+                if let Some(i) = e.which && ui.button("Delete").clicked() { page.all.remove(i); save = true; }
+            });
+        } else {
+            ui.label(RichText::new("Call them from the phone to hear a sound, or text them to get a reply.").weak());
+            ui.add_space(6.0);
+            let mut open = None;
+            egui::ScrollArea::vertical().max_height(290.0).show(ui, |ui| for (i, a) in page.all.iter().enumerate() {
+                ui.group(|ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        if ui.button("Change").clicked() { open = Some(Some(i)); }
+                        ui.label(if a.number.is_empty() { "All other numbers" } else { &a.number });
+                    });
+                    let mut line = |s: String| { ui.add(egui::Label::new(RichText::new(s).weak().small()).truncate()); };
+                    if !a.sound.is_empty() { line(format!("Calls: {}", a.sound_name)); }
+                    if !a.reply.is_empty() { line(format!("Texts: {}", a.reply.replace('\n', " "))); }
+                });
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button("Add a number…").clicked() { open = Some(None); }
+                if ui.button("Back").clicked() { back = true; }
+            });
+            if let Some(which) = open {
+                let now = which.map(|i| page.all[i].clone()).unwrap_or_default();
+                (page.edit, page.wrong) = (Some(Edit { which, now, sound: None }), None);
+                back = false;
+            }
+        }
+        if save && let Err(e) = store.save(&page.all) { page.wrong = Some(format!("This could not be saved: {e}")); }
+        if let Some(w) = &page.wrong { ui.label(RichText::new(w).color(Color32::from_rgb(225, 80, 80))); }
+        if save || back && page.edit.is_some() {
+            // As it is on the disk, whatever happened.
+            page.all = store.all();
+            page.edit = None;
+            if back { page.wrong = None; }
+        } else if back {
+            self.answering = None;
+        }
     }
 }
 

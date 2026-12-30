@@ -4,7 +4,7 @@ set -e
 H=$(cd "$(dirname "$0")" && pwd)
 cmp -s "$H/../gl/render.h" "$1/hw/arm/render.h" || cp "$H/../gl/render.h" "$1/hw/arm/render.h"
 for f in ranchu.c goldfish.c pipe.c modem.c modem.h audio.c audio.h vsync.c vsync.h dns.c frames.c frames.h app.c app.h jni.c audio-android.c; do cmp -s "$H/$f" "$1/hw/arm/$f" || cp "$H/$f" "$1/hw/arm/$f"; done
-for f in win.c wasapi.c; do cmp -s "$H/../../windows/engine/$f" "$1/hw/arm/$f" || cp "$H/../../windows/engine/$f" "$1/hw/arm/$f"; done
+for f in win.c wasapi.c play.c play.h; do cmp -s "$H/../../windows/engine/$f" "$1/hw/arm/$f" || cp "$H/../../windows/engine/$f" "$1/hw/arm/$f"; done
 # speed.patch changes QEMU itself; a changed patch takes the place of the one applied before.
 if ! cmp -s "$H/speed.patch" "$1/speed-applied"; then
   (cd "$1" && export GIT_CEILING_DIRECTORIES="$(dirname "$(pwd)")" && { [ ! -f speed-applied ] || git apply -R speed-applied; } && git apply "$H/speed.patch")
@@ -21,7 +21,7 @@ cat > "$1/ranchu-meson" <<'K'
 # LightEMU's board (CONFIG_RANCHU) and this platform's part of it
 ranchu_src = files('ranchu.c', 'goldfish.c', 'frames.c', 'pipe.c', 'modem.c', 'audio.c', 'vsync.c', 'app.c') # CONFIG_RANCHU
 if host_os == 'windows' # CONFIG_RANCHU
-  arm_common_ss.add(when: 'CONFIG_RANCHU', if_true: [ranchu_src, files('win.c', 'wasapi.c'), declare_dependency(link_args: ['-llightemu-gl', '-lEGL', '-lGLESv2', '-lc++', '-ldwmapi', '-lavrt', '-lole32', '-lgdi32', '-lwinmm'])])
+  arm_common_ss.add(when: 'CONFIG_RANCHU', if_true: [ranchu_src, files('win.c', 'wasapi.c', 'play.c'), declare_dependency(link_args: ['-llightemu-gl', '-lEGL', '-lGLESv2', '-lc++', '-ldwmapi', '-lavrt', '-lole32', '-lgdi32', '-lwinmm'])])
 else # CONFIG_RANCHU
   arm_common_ss.add(when: 'CONFIG_RANCHU', if_true: [ranchu_src, files('dns.c', 'jni.c', 'audio-android.c'), cc.find_library('android'), cc.find_library('aaudio')])
 endif # CONFIG_RANCHU

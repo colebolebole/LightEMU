@@ -1,4 +1,5 @@
-//! Text messages as a phone gets them from the network: SMS-DELIVER of 3GPP TS 23.040. The Android app's Sms.java does the same.
+//! Text messages as a phone gets them from the network, SMS-DELIVER of 3GPP TS 23.040, and as it sends them, SMS-SUBMIT.
+//! The Android app's Sms.java does the same.
 use std::sync::atomic::{AtomicU8, Ordering};
 
 pub const LONGEST: usize = 1000;
@@ -36,6 +37,38 @@ pub fn deliver(from: &str, text: &str, now: Time) -> Vec<String> {
         for u in *p { s += &format!("{u:04x}"); }
         s
     }).collect()
+}
+
+/// Of a message that the T399 sends: for whom it is, and whether no more parts of it follow.
+#[derive(Debug, PartialEq)]
+pub struct Sent { pub to: String, pub last: bool }
+
+/// None if it is not such a message. `pdu` is in hex digits, after the message centre.
+pub fn sent(pdu: &str) -> Option<Sent> {
+    let b: Vec<usize> = pdu.as_bytes().chunks(2).map(|p| usize::from_str_radix(std::str::from_utf8(p).ok()?, 16).ok()).collect::<Option<_>>()?;
+    let mut at = 1 + b.first()?;
+    let (first, digits, kind) = (*b.get(at)?, *b.get(at + 2)?, *b.get(at + 3)?);
+    if first & 3 != 1 { return None; }
+    at += 4;
+    let mut to = String::from(if kind & 0x70 == 0x10 { "+" } else { "" });
+    for i in 0..digits { to.push(b"0123456789*#???f"[b.get(at + i / 2)? >> (i % 2 * 4) & 15] as char); }
+    number(&to)?;
+    at += digits.div_ceil(2) + 2; // and what kind of message it is
+    at += match first >> 3 & 3 { 0 => 0, 2 => 1, _ => 7 } + 1; // how long it is valid, and its length
+    let mut last = true;
+    if first & 0x40 != 0 { // it begins with a header, which tells the parts of a long one
+        let end = at + 1 + b.get(at)?;
+        at += 1;
+        while at < end {
+            match b.get(at)? {
+                0 => last = b.get(at + 3)? == b.get(at + 4)?,
+                8 => last = b.get(at + 4)? == b.get(at + 5)?,
+                _ => {}
+            }
+            at += 2 + b.get(at + 1)?;
+        }
+    }
+    Some(Sent { to, last })
 }
 
 fn swapped(digits: &str) -> String {
@@ -100,6 +133,19 @@ mod tests {
         assert_eq!(&p[0][40..44], "0301");
         assert!(p[1][40..].starts_with("0302d83dde000079"));
         assert_eq!(&p[2][40..], "030300790079007900790079");
+    }
+
+    #[test]
+    fn what_the_phone_sends() {
+        let is = |pdu: &str, to: &str, last| assert_eq!(sent(pdu), Some(Sent { to: to.into(), last }), "{pdu}");
+        // These two are the T399's own.
+        is("0011000a8155153254760000ff13c8329bfd8e84e5e548fe5d8fd0d1657919", "5551234567", true);
+        is("0051000a8155153254760000ff3c0500031e0202dae5f93c7c2e47a8e8f43c929e47c211f6db7d8eb4cbf379f85c8e50d1e979243d8f8423ecb7fb1c6997e7f3f0b90c", "5551234567", true);
+        is("0041000A81551532547600008C050003070201", "5551234567", false);
+        is("0041000A81551532547600088C0608040007030261", "5551234567", false);
+        is("0001000B915155214365F700000161", "+15551234567", true);
+        is("07911326040000F00100038121F300000161", "123", true);
+        for bad in ["", "0", "00", "zz", "é", "0001000A8155", "0000000A815515325476000001"] { assert_eq!(sent(bad), None, "{bad}"); }
     }
 
     #[test]

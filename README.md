@@ -30,7 +30,7 @@
 | 🚀 **Fast** | Drawn by your own graphics chip, at up to 60 frames a second |
 | 🔊 **Sound** | On Android, music plays on behind other apps and with the screen off |
 | 📞 **Fake calls and texts** | Let the T399 ring, or receive a text from anyone you like |
-| 💬 **Numbers that answer** (Android) | Call a number and hear your own sound, or text it and get your own automatic reply |
+| 💬 **Numbers that answer** | Call a number and hear your own sound, or text it and get your own automatic reply |
 | 📁 **File import** | Music, photos and videos go straight into its Download folder |
 | 🤏 **Touch and zoom** | Up to ten fingers on Android, Ctrl + drag on Windows |
 | 🌐 **Internet** | Through an emulated 4G connection |

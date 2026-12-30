@@ -9,9 +9,12 @@
  *   text <SMS-DELIVER in hex digits>       drawing     the guest shows its first picture
  *   files <port> <word>                    off         it was turned off properly
  *   frames                                 frames <so many so far> <ms>
- *   key <Linux's code>                   Standard error has QEMU's own words.
- *   off
- * When standard input ends, the T399 turns itself off.
+ *   key <Linux's code>                     told <line>  what the T399's modem does: the lines of modem.h
+ *   off                                    played       a sound is over, or could not be played
+ *   answer, sent <1 or 0>                  can <1 or 0>
+ *   play <file>, pause, resume, silence  Standard error has QEMU's own words.
+ *   can <file>                             whether that sound can be played
+ * When standard input ends, the T399 turns itself off. Files are named in UTF-8, up to the end of the line.
  * `files` is a port on 127.0.0.1 that wants the word and then sends files as guest/receive.c takes them.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -24,6 +27,7 @@
 #include "standard-headers/linux/input-event-codes.h"
 #include "app.h"
 #include "modem.h"
+#include "play.h"
 
 #define WIDTH 480
 #define HEIGHT 800
@@ -50,10 +54,12 @@ static void say(const char *format, ...)
     va_list a;
 
     va_start(a, format);
+    _lock_file(stdout); /* several threads have something to say */
     vfprintf(stdout, format, a);
-    va_end(a);
     fputc('\n', stdout);
     fflush(stdout);
+    _unlock_file(stdout);
+    va_end(a);
 }
 
 static void turn_off(void)
@@ -80,15 +86,53 @@ static void take_files(int port, const char *word)
     }
 }
 
+static void played(void)
+{
+    say("played");
+}
+
+static void *listen_to_modem(void *opaque)
+{
+    for (;;) {
+        g_autofree char *what = app_listen();
+
+        say("told %s", what);
+    }
+    return NULL;
+}
+
 static void *listen_to_program(void *opaque)
 {
-    char line[2048];
+    char line[8192];
 
+    play_begin(played);
     while (fgets(line, sizeof(line), stdin)) {
-        char *what = strtok(line, " \r\n"), *a = strtok(NULL, " \r\n"), *b = strtok(NULL, " \r\n");
+        char *what, *a, *b;
 
+        line[strcspn(line, "\r\n")] = 0;
+        if (g_str_has_prefix(line, "play ")) {
+            play_start(line + 5);
+            continue;
+        }
+        if (g_str_has_prefix(line, "can ")) {
+            say("can %d", play_can(line + 4));
+            continue;
+        }
+        what = strtok(line, " ");
+        a = strtok(NULL, " ");
+        b = strtok(NULL, " ");
         if (!what) {
             continue;
+        } else if (!strcmp(what, "answer")) {
+            app_answer();
+        } else if (!strcmp(what, "sent") && a) {
+            app_sent(atoi(a));
+        } else if (!strcmp(what, "pause")) {
+            play_hold(true);
+        } else if (!strcmp(what, "resume")) {
+            play_hold(false);
+        } else if (!strcmp(what, "silence")) {
+            play_stop();
         } else if (!strcmp(what, "call") && a) {
             app_call(a);
         } else if (!strcmp(what, "hangup")) {
@@ -557,6 +601,7 @@ void platform_started(void)
     QemuThread t;
 
     qemu_thread_create(&t, "program", listen_to_program, NULL, QEMU_THREAD_DETACHED);
+    qemu_thread_create(&t, "modem", listen_to_modem, NULL, QEMU_THREAD_DETACHED);
 }
 
 /*

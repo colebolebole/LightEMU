@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 //! LightEMU runs the Samsung Galaxy Light (SGH-T399) firmware on a PC.
+mod answers;
 mod gui;
 mod phone;
 mod setup;

@@ -9,11 +9,13 @@ what differs.
 |---|---|
 | `windows/engine/win.c` | The window, the four keys, mouse and touch, the lines to and from `lightemu.exe`, a report if it crashes |
 | `windows/engine/wasapi.c` | Sound |
+| `windows/engine/play.c` | Plays the user's sounds when the T399 calls a number that answers, through Windows' Media Foundation |
 | `android/qemu/vsync.c` | The rhythm of 60 pictures a second |
 | `android/gl/render.cpp` | Draws, through ANGLE |
 | `src/phone.rs` | Starts the engine; calls, texts, files, apps |
 | `src/setup.rs` | Finds the firmware, downloads what comes from Google |
-| `src/sms.rs` | Makes the text message as the radio network would send it |
+| `src/sms.rs` | Makes the text message as the radio network would send it, and reads those that the T399 sends |
+| `src/answers.rs` | The numbers that answer: the list, and what they do |
 
 ## Between the two programs
 
@@ -25,6 +27,13 @@ Installing apps and taking screenshots go through `adb`, on a port of 127.0.0.1 
 
 At each start `lightemu.exe` renews our files in the phone's startup disk (`phone/initrd`) and the kernel's patches. So a phone
 made by an older version needs no new import.
+
+## Numbers that answer
+
+They work as on Android (see [android.md](android.md)). The engine passes on what the modem tells as `told <line>`; `src/answers.rs` looks the
+number up in `phone/answers/list` and says `answer`, `play <file>` or `sent <1 or 0>`. The sounds are copies beside the list. The engine is asked
+first whether Windows can play a file (`can <file>`): MP3, M4A and WAV were tried. Windows editions without Media Foundation ("N") play none.
+A factory reset leaves the list.
 
 ## Setting up
 
