@@ -41,11 +41,11 @@
 
 ## 📥 Install
 
-You need the SGH-T399's firmware package (`.zip` or `.tar.md5`, about 0.9 GB, tested with `T399UVUAQE1`) and about 4 GB of space.
+You need the SGH-T399's firmware package (`.zip` or `.tar.md5`, about 0.9 GB, tested with `T399UVUAQE1`) and about 5 GB of space.
 
 | | Get it | Then |
 |---|---|---|
-| 🪟 **Windows** 10 or 11, 64 bit | `LightEMU-…-windows.zip` from the [latest release](https://github.com/colebolebole/LightEMU/releases/latest) | Unpack it and follow `READ ME FIRST.txt`. [Two packages from Google](#the-engine-folder) go into its `engine` folder |
+| 🪟 **Windows** 10 or 11, 64 bit | `LightEMU-…-windows.zip` from the [latest release](https://github.com/colebolebole/LightEMU/releases/latest) | Unpack it, start `lightemu.exe` and press **Download and set up**. It finds the firmware in your Downloads and fetches [the rest from Google](#what-comes-from-google) |
 | 🤖 **Android** 10 or later, 64-bit ARM | `LightEMU-…-android.apk` from the [latest release](https://github.com/colebolebole/LightEMU/releases/latest) | Open it. The app asks for the firmware and offers to fetch the rest from Google |
 
 Neither is signed by a known publisher, so Windows and Android warn about them. The Android version needs a fast phone; so far it has been tried on one, with a Snapdragon SM8850.
@@ -54,7 +54,7 @@ Neither is signed by a known publisher, so Windows and Android warn about them. 
 
 **On Android**, tap **Turn on**. The three dots at the bottom right have fake calls, fake texts, file import and **Turn off**.
 
-**On Windows**, put the firmware into `firmware/`, start `lightemu.exe`, import it and press **Turn on**.
+**On Windows**, start `lightemu.exe` and press **Turn on**. The T399 gets a window of its own.
 
 <p align="center"><img src="docs/images/window.png" alt="LightEMU's window on Windows, with its buttons" width="430"></p>
 
@@ -70,7 +70,7 @@ The very first start prepares every app and takes over a minute. Later ones take
 <summary><b>From a terminal</b></summary>
 
 ```text
-lightemu import <file>
+lightemu import <file> [--download]   --download: fetch the rest from Google and agree to its licence
 lightemu run [--headless] [--put <file>] [--shot <png>] [--seconds <n>]
 lightemu reset
 ```
@@ -128,16 +128,16 @@ service needs a kernel file system that is not there, so Google's is used.
 
 More: [the Android version](docs/android.md) · [the Windows version](docs/windows.md)
 
-### The engine folder
+### What comes from Google
 
-Two packages from Google, under its [Android SDK licence](https://developer.android.com/studio/terms), only for Windows:
+LightEMU downloads two packages when you set it up, checks their SHA-256 and keeps them. Both are under Google's [Android SDK licence](https://developer.android.com/studio/terms).
 
-| File | Goes to |
+| File | What for |
 |---|---|
-| [`platform-tools_r37.0.4-win.zip`](https://dl.google.com/android/repository/platform-tools_r37.0.4-win.zip) | `engine/platform-tools` |
-| [`armeabi-v7a-17_r06.zip`](https://dl.google.com/android/repository/sys-img/android/armeabi-v7a-17_r06.zip) | `engine/system-images/android-17/default/armeabi-v7a` |
+| [`armeabi-v7a-17_r06.zip`](https://dl.google.com/android/repository/sys-img/android/armeabi-v7a-17_r06.zip) | A kernel and drivers for the emulated board |
+| [`platform-tools_r37.0.4-win.zip`](https://dl.google.com/android/repository/platform-tools_r37.0.4-win.zip) | Only on Windows: adb, for installing apps and for screenshots |
 
-`engine/lightemu` is our own engine, built by `windows/build-engine.sh` ([docs/windows.md](docs/windows.md)).
+On a PC without internet, put both files next to `lightemu.exe` as they are.
 
 ## 🛠 Build
 

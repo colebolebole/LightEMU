@@ -1,6 +1,6 @@
 [package]
 name = "lightemu-core"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 license = "MIT"
 description = "Turns an SGH-T399 firmware package into images the emulator can run. No platform-specific code."

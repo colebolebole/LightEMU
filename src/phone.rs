@@ -1,6 +1,6 @@
 //! The phone on disk, and the engine (windows/engine, android/qemu) that runs it.
-use crate::sms;
-use lightemu_core::{kernel_update, mkfs, prepare, ramdisk_update, Google, Progress, Res};
+use crate::{setup, sms};
+use lightemu_core::{google_from, kernel_update, mkfs, prepare, ramdisk_update, Google, Progress, Res};
 use std::{
     fs, io::{BufRead, BufReader, Read, Write}, net::TcpListener, path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
@@ -17,7 +17,7 @@ const ENGINE: &str = "lightemu/lightemu-engine.exe";
 #[derive(Clone)]
 pub struct Phone { root: PathBuf }
 
-fn quiet(program: &Path) -> Command {
+pub fn quiet(program: &Path) -> Command {
     let mut c = Command::new(program);
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // CREATE_NO_WINDOW
@@ -50,7 +50,7 @@ impl Phone {
         if let Some(d) = std::env::var_os("LIGHTEMU_HOME") { return Ok(Self { root: d.into() }); }
         let exe = std::env::current_exe()?;
         let root = exe.ancestors().skip(1).find(|d| d.join("engine").is_dir())
-            .ok_or("the engine folder is missing: see README.md for what goes in it")?;
+            .ok_or("LightEMU's \"engine\" folder is missing.\n\nUnpack the whole zip file first (right click, \"Extract All\"), and then start lightemu.exe from the unpacked folder.")?;
         Ok(Self { root: root.into() })
     }
 
@@ -59,31 +59,65 @@ impl Phone {
     pub fn log(&self) -> PathBuf { self.file("emulator.log") }
     pub fn installed(&self) -> bool { self.file("ready").is_file() }
 
-    /// A firmware package lying in the firmware folder, if there is just one.
-    pub fn found_package(&self) -> Option<PathBuf> {
-        let mut v = fs::read_dir(self.root.join("firmware")).ok()?.flatten().map(|e| e.path()).filter(|p| {
-            let n = p.to_string_lossy().to_lowercase();
-            [".zip", ".tar", ".tar.md5"].iter().any(|x| n.ends_with(x))
-        });
-        v.next().filter(|_| v.next().is_none())
+    /// Where packages may lie: LightEMU's own folders, and the user's downloads.
+    fn folders(&self) -> Vec<PathBuf> {
+        let mut v = vec![self.root.join("firmware"), self.root.clone(), self.root.join("engine"), self.engine("dl")];
+        if let Some(u) = std::env::var_os("USERPROFILE") { v.push(PathBuf::from(u).join("Downloads")); }
+        v
     }
 
-    pub fn import(&self, package: &Path, progress: &Progress) -> Res<()> {
-        for need in [ENGINE, "platform-tools/adb.exe", SYSTEM] {
-            if !self.engine(need).is_file() { return Err(format!("engine/{need} is missing: see README.md").into()); }
-        }
+    /// The T399's firmware, if it lies in one of the usual places.
+    pub fn found_package(&self) -> Option<PathBuf> { setup::firmware(&self.folders()).into_iter().next() }
+
+    fn has_tools(&self) -> bool { self.engine("platform-tools/adb.exe").is_file() }
+    fn has_android(&self) -> bool { self.engine(SYSTEM).is_file() }
+
+    /// Whether setting up has to download from Google. Takes a moment if the packages are there.
+    pub fn needs_google(&self) -> bool {
+        let f = self.folders();
+        !(self.has_tools() || setup::have(&setup::TOOLS, &f).is_some()) || !(self.has_android() || setup::have(&setup::ANDROID, &f).is_some())
+    }
+
+    /// Makes a phone from the firmware. `download`: the user agrees to Google's licence, so fetch what is missing.
+    pub fn import(&self, package: &Path, download: bool, progress: &Progress) -> Res<()> {
+        self.check_engine()?;
         let _lock = self.lock()?;
-        let google = Google { dir: self.engine(SYSDIR) };
-        let build = prepare(package, &google, &self.file(""), progress)?;
+        if setup::room(&self.root).is_some_and(|n| n < if self.installed() { 3 << 30 } else { 5 << 30 }) {
+            return Err(format!("There is not enough free space on the disk with {}: setting up needs 5 GB.", self.root.display()).into());
+        }
+        let get = |p: &setup::Package| match setup::have(p, &self.folders()) {
+            Some(f) => Ok(f),
+            None if download => setup::download(p, &self.engine("dl"), progress),
+            None => Err("Two packages from Google are missing. See READ ME FIRST.txt.".into()),
+        };
+        progress.set("Getting ready", 0.0);
+        if !self.has_tools() { setup::unpack_tools(&get(&setup::TOOLS)?, &self.engine("platform-tools"))?; }
+        let tmp = self.file("google.tmp");
+        let _ = fs::remove_dir_all(&tmp);
+        let done = (|| {
+            let google = if self.has_android() { Google { dir: self.engine(SYSDIR) } } else {
+                let zip = fs::File::open(get(&setup::ANDROID)?)?;
+                fs::create_dir_all(&tmp)?;
+                google_from(zip, &tmp, progress)?
+            };
+            prepare(package, &google, &self.file(""), progress)
+        })();
+        let _ = fs::remove_dir_all(&tmp);
+        let build = done?;
+        progress.set("Making the phone's storage", 1.0);
         if !self.file("userdata.img").is_file() { self.erase()?; }
         fs::write(self.file("ready"), build)?;
         Ok(())
     }
 
+    fn check_engine(&self) -> Res<()> {
+        if self.engine(ENGINE).is_file() { return Ok(()); }
+        Err(format!("{} is missing. Unpack the whole LightEMU zip again; if it disappears, an antivirus program may have removed it.", self.engine(ENGINE).display()).into())
+    }
+
     /// Held while the phone's files are in use, by this or another LightEMU.
     fn lock(&self) -> Res<fs::File> {
-        fs::create_dir_all(self.file(""))?;
-        let f = fs::File::create(self.file("lock"))?;
+        let f = fs::create_dir_all(self.file("")).and_then(|_| fs::File::create(self.file("lock"))).map_err(|e| setup::cannot_write(&self.root, &e))?;
         f.try_lock().map_err(|_| "the phone is already on, or being prepared")?;
         Ok(f)
     }
@@ -109,7 +143,7 @@ impl Phone {
 
     pub fn start(&self, window: bool) -> Res<Running> {
         let lock = self.lock()?;
-        if !self.engine(ENGINE).is_file() { return Err(format!("engine/{ENGINE} is missing: see README.md").into()); }
+        self.check_engine()?;
         // What a phone from an older version needs. Its own files come after the ramdisk: Linux takes the last of each.
         let mut ramdisk = fs::read(self.file("ramdisk.img"))?;
         ramdisk.extend(ramdisk_update()?);

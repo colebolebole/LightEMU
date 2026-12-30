@@ -1,4 +1,4 @@
-use crate::{phone::{Modem, Phone, Running}, sms};
+use crate::{phone::{Modem, Phone, Running}, setup, sms};
 use lightemu_core::{Progress, Res};
 use eframe::egui::{self, Color32, RichText};
 use std::{path::PathBuf, sync::mpsc::{channel, Receiver}, thread, time::{Duration, Instant}};
@@ -23,6 +23,12 @@ struct App {
     note: Option<(bool, String)>,
     form: Form,
     confirm_reset: bool,
+    /// Before the phone is set up: the firmware, and whether Google's files are to be fetched. None: still looking.
+    firmware: Option<PathBuf>,
+    download: Option<bool>,
+    looking: Option<Receiver<bool>>,
+    /// The phone is there, but is to get other firmware.
+    renew: bool,
 }
 
 pub fn run() {
@@ -34,6 +40,7 @@ pub fn run() {
     let r = eframe::run_native("LightEMU", opts, Box::new(move |_| Ok(Box::new(App {
         phone: phone?, running: None, started: Instant::now(), up: false, boot: None, job: None,
         note: None, form: Form::default(), confirm_reset: false,
+        firmware: None, download: None, looking: None, renew: false,
     }))));
     if let Err(e) = r {
         rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("LightEMU").set_description(e.to_string()).show();
@@ -49,8 +56,57 @@ impl App {
     }
 
     fn import(&mut self, package: PathBuf) {
-        let (phone, p) = (self.phone.clone(), Progress::default());
-        self.spawn(Some(p.clone()), move || { phone.import(&package, &p)?; Ok(format!("{} is ready.", phone.build())) });
+        let (phone, p, download) = (self.phone.clone(), Progress::default(), self.download == Some(true));
+        self.look(); // for the next time
+        self.spawn(Some(p.clone()), move || {
+            phone.import(&package, download, &p)?;
+            Ok(format!("{} is ready. Press \"Turn on\".", phone.build()))
+        });
+    }
+
+    /// Looks for the firmware and Google's packages.
+    fn look(&mut self) {
+        if self.firmware.as_ref().is_none_or(|f| !f.is_file()) { self.firmware = self.phone.found_package(); }
+        let (phone, (tx, rx)) = (self.phone.clone(), channel());
+        thread::spawn(move || { let _ = tx.send(phone.needs_google()); });
+        self.looking = Some(rx);
+    }
+
+    /// The first screen: one button does it all once the firmware is known.
+    fn first(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
+        if self.looking.is_none() { self.look(); }
+        if let Some(n) = self.looking.as_ref().and_then(|l| l.try_recv().ok()) { self.download = Some(n); }
+        if let Some(f) = ui.input(|i| i.raw.dropped_files.iter().next().map(|f| f.path().to_path_buf())) { self.firmware = Some(f); }
+
+        ui.label(RichText::new("1.  Samsung's firmware").size(16.0));
+        match &self.firmware {
+            Some(f) => { ui.label(RichText::new(f.file_name().unwrap_or_default().to_string_lossy()).size(12.5)); }
+            None => { ui.label(RichText::new("The package for the SGH-T399, a .zip or .tar.md5 file of about 0.9 GB. LightEMU finds it in \
+                your Downloads. You can also drop it here.").size(12.5)); }
+        }
+        if ui.button(if self.firmware.is_some() { "Choose another file…" } else { "Choose the file…" }).clicked() && let Some(f) = pick(frame) {
+            self.firmware = Some(f);
+        }
+        ui.add_space(12.0);
+        ui.label(RichText::new("2.  Google's Android 4.2").size(16.0));
+        match self.download {
+            None => { ui.label(RichText::new("Looking…").size(12.5)); }
+            Some(false) => { ui.label(RichText::new("Already here.").size(12.5)); }
+            Some(true) => {
+                ui.label(RichText::new("Drivers, a kernel and adb: 133 MB from dl.google.com, fetched for you. By pressing \"Download and \
+                    set up\" you agree to Google's Android SDK licence.").size(12.5));
+                ui.hyperlink_to(RichText::new("Read the licence").size(12.5), setup::LICENCE);
+            }
+        }
+        ui.add_space(14.0);
+        let go = egui::Button::new(RichText::new(if self.download == Some(true) { "Download and set up" } else { "Set up" }).size(18.0));
+        let ready = self.firmware.is_some() && self.download.is_some();
+        if ui.add_enabled_ui(ready, |ui| ui.add_sized([210.0, 40.0], go)).inner.clicked() && let Some(f) = self.firmware.clone() { self.import(f); }
+        ui.label(RichText::new("This needs 5 GB of space while it runs.").size(12.5));
+        if self.renew {
+            ui.label(RichText::new("Your apps, settings and files on the phone stay.").size(12.5));
+            if ui.button("Back").clicked() { self.renew = false; }
+        }
     }
 
     fn start(&mut self) {
@@ -87,7 +143,12 @@ impl App {
         }
         if let Some(r) = self.job.as_ref().and_then(|j| j.done.try_recv().ok()) {
             self.job = None;
-            self.note = Some(match r { Ok(s) => (true, s), Err(e) => (false, e.to_string()) });
+            if r.is_ok() { self.renew = false; }
+            self.note = Some(match r { Ok(s) => (true, s), Err(e) => {
+                let s = e.to_string();
+                let mut c = s.chars();
+                (false, c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect()))
+            } });
         }
     }
 
@@ -137,11 +198,11 @@ impl App {
                 Hold Ctrl and drag to zoom with two fingers. Hold the power key to turn the phone off.").weak().small());
         } else {
             ui.add_enabled_ui(!busy, |ui| {
-                if self.phone.installed() {
+                if self.phone.installed() && !self.renew {
                     if ui.add_sized([170.0, 40.0], egui::Button::new(RichText::new("Turn on").size(18.0))).clicked() { self.start(); }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Import firmware…").clicked() && let Some(f) = pick(frame) { self.import(f); }
+                        if ui.button("Import firmware…").clicked() { (self.renew, self.note) = (true, None); }
                         if !self.confirm_reset && ui.button("Factory reset…").clicked() { self.confirm_reset = true; }
                     });
                     if self.confirm_reset {
@@ -156,14 +217,7 @@ impl App {
                         });
                     }
                 } else {
-                    ui.label("Import the phone's firmware package (.zip or .tar.md5) to begin.");
-                    ui.add_space(8.0);
-                    if let Some(f) = self.phone.found_package() {
-                        let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                        ui.label(RichText::new(name).weak().small());
-                        if ui.button("Import this package").clicked() { self.import(f); }
-                    }
-                    if ui.button("Choose a file…").clicked() && let Some(f) = pick(frame) { self.import(f); }
+                    self.first(ui, frame);
                 }
             });
         }

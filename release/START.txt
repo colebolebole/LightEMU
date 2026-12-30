@@ -1,23 +1,20 @@
 LightEMU for Windows 10 and 11 (64 bit)
 
-LightEMU contains no files from Samsung and none of Google's Android. You add three packages yourself, once:
+1. Unpack the whole zip (right click, "Extract All"), for example into your Documents. It needs 5 GB of space there.
 
-1. Google's adb, about 8 MB:
-     https://dl.google.com/android/repository/platform-tools_r37.0.4-win.zip
-   Unpack it into the folder "engine", so that there is engine\platform-tools\adb.exe
+2. Download the firmware of the SGH-T399, a .zip or .tar.md5 file of about 0.9 GB. Tested with T399UVUAQE1.
+   LightEMU does not come with it. Leave it in your Downloads: LightEMU finds it there.
 
-2. Google's Android 4.2 for its emulator, 124 MB (it has a kernel and drivers):
-     https://dl.google.com/android/repository/sys-img/android/armeabi-v7a-17_r06.zip
-   Unpack it into engine\system-images\android-17\default, so that there is
-   engine\system-images\android-17\default\armeabi-v7a\system.img
+3. Start lightemu.exe and press "Download and set up". It fetches the rest from Google (133 MB) by itself.
 
-   Both are under Google's Android SDK licence: https://developer.android.com/studio/terms
-
-3. The firmware of the SGH-T399, as a .zip or .tar.md5 file of about 0.9 GB. Tested with T399UVUAQE1.
-   Put it into the folder "firmware", or choose it in the program.
-
-Then start lightemu.exe, import the firmware, and turn the phone on. It needs 4 GB of disk space.
+4. Press "Turn on". The very first start takes over a minute, later ones about 15 seconds.
 
 Windows may warn about lightemu.exe, because it is not signed: "More info", then "Run anyway".
+
+
+Without internet on this PC: put these two files next to lightemu.exe, as they are, without unpacking them.
+     https://dl.google.com/android/repository/platform-tools_r37.0.4-win.zip
+     https://dl.google.com/android/repository/sys-img/android/armeabi-v7a-17_r06.zip
+They are under Google's Android SDK licence: https://developer.android.com/studio/terms
 
 More: https://github.com/colebolebole/LightEMU

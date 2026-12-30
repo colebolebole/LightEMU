@@ -690,6 +690,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpufeatures"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "792875f53bfca91efff5671af88fdc4e2522c9f2252002f23045316c3aaaba4f"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "crc32fast"
 version = "1.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1765,17 +1774,19 @@ dependencies = [
 
 [[package]]
 name = "lightemu"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "eframe",
  "flate2",
  "lightemu-core",
  "rfd",
+ "sha2",
+ "zip",
 ]
 
 [[package]]
 name = "lightemu-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "flate2",
  "md-5",
@@ -1784,7 +1795,7 @@ dependencies = [
 
 [[package]]
 name = "lightemu-importer"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "lightemu-core",
 ]
@@ -2953,6 +2964,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.12",
+]
+
+[[package]]
+name = "sha2"
+version = "0.11.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
+dependencies = [
+ "cfg-if",
+ "cpufeatures",
+ "digest",
 ]
 
 [[package]]

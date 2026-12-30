@@ -12,6 +12,7 @@ what differs.
 | `android/qemu/vsync.c` | The rhythm of 60 pictures a second |
 | `android/gl/render.cpp` | Draws, through ANGLE |
 | `src/phone.rs` | Starts the engine; calls, texts, files, apps |
+| `src/setup.rs` | Finds the firmware, downloads what comes from Google |
 | `src/sms.rs` | Makes the text message as the radio network would send it |
 
 ## Between the two programs
@@ -24,6 +25,13 @@ Installing apps and taking screenshots go through `adb`, on a port of 127.0.0.1 
 
 At each start `lightemu.exe` renews our files in the phone's startup disk (`phone/initrd`) and the kernel's patches. So a phone
 made by an older version needs no new import.
+
+## Setting up
+
+`src/setup.rs` looks for the firmware (a big `.zip` or `.tar.md5` with "T399" in its name) in `firmware/`, next to the program, and in the user's Downloads.
+Google's packages may lie there too, or in `engine/dl`; what is missing is downloaded there with the `curl.exe` of Windows and checked. A broken
+download goes on where it stopped. An unpacked package in `engine/system-images` or `engine/platform-tools` is used as it is.
+`LIGHTEMU_MIRROR=<address>` takes the packages from another server with the same paths, for tests.
 
 ## Graphics
 

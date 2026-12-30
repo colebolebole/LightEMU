@@ -70,15 +70,21 @@ pub fn install(package: File, google: File, dir: &Path, progress: &Progress) -> 
     done
 }
 
-fn install_with(package: File, google: File, dir: &Path, tmp: &Path, progress: &Progress) -> Res<String> {
+/// Unpacks into `dir` what is needed of Google's package, a zip.
+pub fn google_from(package: File, dir: &Path, progress: &Progress) -> Res<Google> {
     progress.set("Reading Google's Android 4.2", 0.0);
     let not = "this is not Google's Android 4.2 emulator package (armeabi-v7a-17_r06.zip)";
-    let mut z = zip::ZipArchive::new(google).map_err(|_| not)?;
+    let mut z = zip::ZipArchive::new(package).map_err(|_| not)?;
     for name in ["system.img", "ramdisk.img", "kernel-ranchu"] {
         let mut f = z.by_name(&format!("armeabi-v7a/{name}")).map_err(|_| not)?;
-        io::copy(&mut f, &mut File::create(tmp.join(name))?)?;
+        io::copy(&mut f, &mut File::create(dir.join(name))?)?;
     }
-    let build = prepare_from(package, &Google { dir: tmp.into() }, dir, progress)?;
+    Ok(Google { dir: dir.into() })
+}
+
+fn install_with(package: File, google: File, dir: &Path, tmp: &Path, progress: &Progress) -> Res<String> {
+    let google = google_from(google, tmp, progress)?;
+    let build = prepare_from(package, &google, dir, progress)?;
     for (name, mib) in [("cache.img", 128), ("data.img", 2048)] {
         let at = dir.join(name);
         if !at.exists() {

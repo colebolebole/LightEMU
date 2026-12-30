@@ -2,6 +2,7 @@
 //! LightEMU runs the Samsung Galaxy Light (SGH-T399) firmware on a PC.
 mod gui;
 mod phone;
+mod setup;
 mod sms;
 
 use phone::Phone;
@@ -9,7 +10,9 @@ use lightemu_core::{Progress, Res};
 use std::{path::Path, time::{Duration, Instant}};
 
 const USAGE: &str = "LightEMU: run without arguments for the window, or\n  \
-    lightemu import <firmware.zip | .tar.md5>\n  \
+    lightemu import <firmware.zip | .tar.md5> [--download]\n  \
+               --download fetches what is missing from Google, and says that you agree to\n  \
+               the Android SDK licence: https://developer.android.com/studio/terms\n  \
     lightemu run [--headless] [--put <file>] [--shot <file.png>] [--seconds <n>]\n  \
     lightemu reset     erase the phone's data";
 
@@ -18,7 +21,7 @@ fn command_line(args: &[String]) -> Res<()> {
     let after = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1));
     match args[0].as_str() {
         "import" => {
-            phone.import(Path::new(args.get(1).ok_or(USAGE)?), &Progress::default())?;
+            phone.import(Path::new(args.get(1).ok_or(USAGE)?), args.iter().any(|a| a == "--download"), &Progress::default())?;
             println!("Imported {}", phone.build());
         }
         "reset" => { phone.reset()?; println!("The phone is empty again."); }
