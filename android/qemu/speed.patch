@@ -45,7 +45,22 @@
  
  hit:
      /*
-@@ -984,10 +997,11 @@
+@@ -734,9 +747,11 @@
+     if (replay_exception()) {
+         const TCGCPUOps *tcg_ops = cpu->cc->tcg_ops;
+ 
+-        bql_lock();
+-        tcg_ops->do_interrupt(cpu);
+-        bql_unlock();
++        if (!tcg_ops->do_own_exception || !tcg_ops->do_own_exception(cpu)) {
++            bql_lock();
++            tcg_ops->do_interrupt(cpu);
++            bql_unlock();
++        }
+         cpu->exception_index = -1;
+ 
+         if (unlikely(cpu_single_stepping(cpu))) {
+@@ -984,10 +999,11 @@
                   * We add the TB in the virtual pc hash table
                   * for the fast lookup
                   */
@@ -59,7 +74,7 @@
              }
  
  #ifndef CONFIG_USER_ONLY
-@@ -1083,6 +1097,8 @@
+@@ -1083,6 +1099,8 @@
      tcg_update_cflags(cpu);
  
      cpu->tb_jmp_cache = g_new0(CPUJumpCache, 1);
@@ -771,7 +786,7 @@
      tlb_addr |= full->slow_flags[MMU_DATA_LOAD];
 --- a/accel/tcg/tb-hash.h
 +++ b/accel/tcg/tb-hash.h
-@@ -28,33 +28,43 @@
+@@ -28,33 +28,48 @@
  
  #ifdef CONFIG_SOFTMMU
  
@@ -821,7 +836,12 @@
 +{
 +    uint32_t page = (uint32_t)key >> TARGET_PAGE_BITS, asid = (key >> 32) & 0xff;
 +
-+    return (page ^ page >> 16 ^ asid << 8) & (TB_JMP_PAGE_BITS_SIZE - 1);
++    if (key < (1ull << 32) && key >= TLB_SHARED_FROM && TARGET_PAGE_BITS >= 12) {
++        /* Linux removes data pages of the kernel all the time, and none of them shall look like code. */
++        return TB_JMP_PAGE_HASHED + ((uint32_t)(key - TLB_SHARED_FROM) >> TARGET_PAGE_BITS);
++    }
++    QEMU_BUILD_BUG_ON(TB_JMP_PAGE_HASHED != 1 << 18);
++    return ((page ^ asid << 20) * 0x9e3779b1u) >> (32 - 18);
  }
  
  #else
@@ -834,7 +854,7 @@
  }
 --- a/accel/tcg/tb-jmp-cache.h
 +++ b/accel/tcg/tb-jmp-cache.h
-@@ -11,9 +11,11 @@
+@@ -11,9 +11,13 @@
  
  #include "qemu/rcu.h"
  #include "exec/cpu-common.h"
@@ -843,11 +863,13 @@
 -#define TB_JMP_CACHE_BITS 12
 +#define TB_JMP_CACHE_BITS 16
  #define TB_JMP_CACHE_SIZE (1 << TB_JMP_CACHE_BITS)
-+#define TB_JMP_PAGE_BITS_SIZE (1 << 16)
++/* Processes' pages share bits; each page from TLB_SHARED_FROM on has one of its own. */
++#define TB_JMP_PAGE_HASHED (1 << 18)
++#define TB_JMP_PAGE_BITS_SIZE (TB_JMP_PAGE_HASHED + ((1ull << 32) - TLB_SHARED_FROM) / 4096)
  
  /*
   * Invalidated in parallel; all accesses to 'tb' must be atomic.
-@@ -28,6 +30,37 @@
+@@ -28,6 +32,37 @@
          TranslationBlock *tb;
          vaddr pc;
      } array[TB_JMP_CACHE_SIZE];
@@ -972,6 +994,20 @@
  #endif
  
      /* May be used by disas_log or plugin callbacks. */
+--- a/include/accel/tcg/cpu-ops.h
++++ b/include/accel/tcg/cpu-ops.h
+@@ -191,6 +191,11 @@
+     void (*leaving_halt)(CPUState *cpu);
+     /** @do_interrupt: Callback for interrupt handling.  */
+     void (*do_interrupt)(CPUState *cpu);
++    /**
++     * @do_own_exception: LightEMU: called first, without the BQL. True if it has done all there
++     * was to do, for an exception that only concerns this cpu.
++     */
++    bool (*do_own_exception)(CPUState *cpu);
+     /** @cpu_exec_interrupt: Callback for processing interrupts in cpu_exec */
+     bool (*cpu_exec_interrupt)(CPUState *cpu, int interrupt_request);
+     /** @cpu_exec_reset: Callback for reset in cpu_exec.  */
 --- a/include/exec/cputlb.h
 +++ b/include/exec/cputlb.h
 @@ -115,6 +115,24 @@
@@ -1051,6 +1087,48 @@
  
  void tcg_gen_plugin_cb(unsigned from);
  QEMU_ARG_NONNULL
+--- a/include/tcg/tcg.h
++++ b/include/tcg/tcg.h
+@@ -430,7 +430,17 @@
+      */
+     bool carry_live;
+ 
+-    GHashTable *const_table[TCG_TYPE_COUNT];
++    /*
++     * LightEMU: the constants of this block, in place of one GHashTable per type. An entry counts
++     * only if its gen is const_gen, so nothing has to be emptied between blocks. There are more
++     * entries than there can be temps, so a search always ends.
++     */
++#define TCG_CONST_SLOTS (TCG_MAX_TEMPS * 2)
++    uint32_t const_gen;
++    struct {
++        uint32_t gen;
++        uint32_t temp;
++    } const_table[TCG_CONST_SLOTS];
+     TCGTempSet free_temps[TCG_TYPE_COUNT];
+     TCGTemp temps[TCG_MAX_TEMPS]; /* globals first, temps after */
+ 
+--- a/system/cpus.c
++++ b/system/cpus.c
+@@ -518,6 +518,18 @@
+     QemuMutexLockFunc bql_lock_fn = qatomic_read(&bql_mutex_lock_func);
+ 
+     g_assert(!bql_locked());
++    /*
++     * LightEMU: it is mostly held for less than a microsecond. To sleep until then takes two
++     * system calls, one here and one by its owner, and several times as long.
++     */
++    for (int i = 0; i < 100; i++) {
++        if (qemu_mutex_trylock__raw(&bql) == 0) {
++            return;
++        }
++        for (int j = 0; j < 8; j++) {
++            cpu_relax();
++        }
++    }
+     bql_lock_fn(&bql, file, line);
+ }
+ 
 --- a/target/arm/cpu.c
 +++ b/target/arm/cpu.c
 @@ -1854,7 +1854,13 @@
@@ -1068,6 +1146,46 @@
  #endif
  
      /* If we needed to query the host kernel for the CPU features
+@@ -2634,6 +2640,7 @@
+     .leaving_halt = arm_cpu_leaving_halt,
+     .cpu_exec_reset = cpu_reset,
+     .do_interrupt = arm_cpu_do_interrupt,
++    .do_own_exception = arm_cpu_do_own_exception,
+     .do_transaction_failed = arm_cpu_do_transaction_failed,
+     .do_unaligned_access = arm_cpu_do_unaligned_access,
+     .adjust_watchpoint_address = arm_adjust_watchpoint_address,
+--- a/target/arm/cpu.h
++++ b/target/arm/cpu.h
+@@ -762,7 +762,12 @@
+     /* Optional fault info across tlb lookup. */
+     ARMMMUFaultInfo *tlb_fi;
+ 
+-    /* Reason the CPU is halted */
++    /*
++     * Reason the CPU is halted.
++     * LightEMU: other cpus read this and event_register at each SEV, so both have a cache line
++     * to themselves.
++     */
++    char before_halt_reason[64];
+     ARMHaltReason halt_reason;
+ 
+     /*
+@@ -770,6 +775,7 @@
+      * so it is stored in the top-level CPU state.
+      */
+     bool event_register;
++    char after_event_register[64];
+ 
+     /* Fields up to this point are cleared by a CPU reset */
+     struct {} end_reset_fields;
+@@ -1272,6 +1278,7 @@
+ extern const VMStateDescription vmstate_arm_cpu;
+ 
+ void arm_cpu_do_interrupt(CPUState *cpu);
++bool arm_cpu_do_own_exception(CPUState *cpu);
+ void arm_v7m_cpu_do_interrupt(CPUState *cpu);
+ 
+ typedef struct ARMGranuleProtectionConfig {
 --- a/target/arm/helper.c
 +++ b/target/arm/helper.c
 @@ -521,7 +521,13 @@
@@ -1085,9 +1203,54 @@
      }
      raw_write(env, ri, value);
  }
+@@ -9917,6 +9923,36 @@
+         arm_do_plugin_vcpu_discon_cb(cs, last_pc);
+     }
+ }
++
++/*
++ * LightEMU: system calls and page faults of a plain ARMv7, of which there are tens of thousands a
++ * second. They change nothing but this cpu's registers, so they need no lock. Nor do they need
++ * CPU_INTERRUPT_EXITTB, which takes the lock a second time: cpu_exec_loop forgets the last block
++ * after each exception anyway.
++ */
++bool arm_cpu_do_own_exception(CPUState *cs)
++{
++    ARMCPU *cpu = ARM_CPU(cs);
++    CPUARMState *env = &cpu->env;
++
++    switch (cs->exception_index) {
++    case EXCP_SWI:
++    case EXCP_UDEF:
++    case EXCP_PREFETCH_ABORT:
++    case EXCP_DATA_ABORT:
++        break;
++    default:
++        return false;
++    }
++    if (arm_feature(env, ARM_FEATURE_M) || arm_feature(env, ARM_FEATURE_V8) ||
++        arm_feature(env, ARM_FEATURE_EL2) || arm_feature(env, ARM_FEATURE_EL3) ||
++        !QLIST_EMPTY(&cpu->pre_el_change_hooks) || !QLIST_EMPTY(&cpu->el_change_hooks) ||
++        qemu_loglevel_mask(CPU_LOG_INT)) {
++        return false;
++    }
++    arm_cpu_do_interrupt_aarch32(cs);
++    return true;
++}
+ #endif /* !CONFIG_USER_ONLY */
+ 
+ const char *arm_exception_name(int excp)
 --- a/target/arm/tcg/helper-defs.h
 +++ b/target/arm/tcg/helper-defs.h
-@@ -105,6 +105,7 @@
+@@ -61,6 +61,7 @@
+ DEF_HELPER_2(pre_smc, void, env, i32)
+ DEF_HELPER_1(vesb, void, env)
+ DEF_HELPER_1(sev, void, env)
++DEF_HELPER_FLAGS_1(count_a32, TCG_CALL_NO_RWG, i64, env)
+ 
+ DEF_HELPER_3(cpsr_write, void, env, i32, i32)
+ DEF_HELPER_2(cpsr_write_eret, void, env, i32)
+@@ -105,6 +106,7 @@
  DEF_HELPER_FLAGS_2(rebuild_hflags_m32, TCG_CALL_NO_RWG, void, env, int)
  DEF_HELPER_FLAGS_1(rebuild_hflags_a32_newel, TCG_CALL_NO_RWG, void, env)
  DEF_HELPER_FLAGS_2(rebuild_hflags_a32, TCG_CALL_NO_RWG, void, env, int)
@@ -1148,6 +1311,111 @@
 +    cs->neg.can_do_io = true;
 +    return tb->tc.ptr;
 +}
+--- a/target/arm/tcg/op_helper.c
++++ b/target/arm/tcg/op_helper.c
+@@ -468,16 +468,37 @@
+ #endif
+ }
+ 
++/*
++ * LightEMU: CNTPCT and CNTVCT for a kernel without EL2, which reads them all the time. Neither
++ * QEMU's big lock nor a check of the access is needed for that.
++ */
++uint64_t HELPER(count_a32)(CPUARMState *env)
++{
++    return gt_get_countervalue(env);
++}
++
+ void HELPER(sev)(CPUARMState *env)
+ {
+     CPUState *self = env_cpu(env), *cs;
+ 
+-    BQL_LOCK_GUARD();
+-
++    /*
++     * LightEMU: Linux does this whenever it releases a spinlock, and hardly ever does another
++     * cpu wait. So the lock, and the system call that wakes a thread, are only for those that
++     * sleep in WFE. The barriers here and in WFE make sure that either this sees HALT_WFE, or
++     * the other cpu sees the event before it sleeps.
++     */
+     CPU_FOREACH(cs) {
+-        ARMCPU *target_cpu = ARM_CPU(cs);
+-        target_cpu->env.event_register = true;
+-        if (cs != self) {
++        CPUARMState *other = cpu_env(cs);
++
++        if (!qatomic_read(&other->event_register)) {
++            qatomic_set(&other->event_register, true);
++        }
++        if (cs == self) {
++            continue;
++        }
++        smp_mb();
++        if (qatomic_read(&other->halt_reason) == HALT_WFE) {
++            BQL_LOCK_GUARD();
+             qemu_cpu_kick(cs);
+         }
+     }
+@@ -625,6 +646,20 @@
+         return;
+     }
+ 
++    /*
++     * LightEMU: what this waits for is nearly always a spinlock that another cpu holds for a
++     * moment, less than it takes to put a thread to sleep and wake it.
++     */
++    for (int64_t until = get_clock() + 5000; get_clock() < until;) {
++        for (int i = 0; i < 16; i++) {
++            if (qatomic_read(&env->event_register) || qatomic_read(&cs->interrupt_request) ||
++                qatomic_read(&cs->exit_request)) {
++                return;
++            }
++            cpu_relax();
++        }
++    }
++
+     /* For A-profile we also can be woken by the event stream */
+     if (cpu->wfxt_timer) {
+         int64_t next_event = gt_calc_next_event_stream(env);
+@@ -634,6 +669,7 @@
+     }
+ 
+     qatomic_set(&env->halt_reason, HALT_WFE);
++    smp_mb(); /* before event_register is looked at again: see SEV */
+     cs->exception_index = EXCP_HLT;
+     cs->halted = 1;
+     cpu_loop_exit(cs);
+@@ -796,9 +832,12 @@
+ {
+     uint32_t mask;
+ 
+-    bql_lock();
+-    arm_call_pre_el_change_hook(env_archcpu(env));
+-    bql_unlock();
++    /* LightEMU: this is at the end of each system call and page fault; there are hooks only with a PMU. */
++    if (!QLIST_EMPTY(&env_archcpu(env)->pre_el_change_hooks)) {
++        bql_lock();
++        arm_call_pre_el_change_hook(env_archcpu(env));
++        bql_unlock();
++    }
+ 
+     mask = aarch32_cpsr_valid_mask(env->features, &env_archcpu(env)->isar);
+     cpsr_write(env, val, mask, CPSRWriteExceptionReturn);
+@@ -815,9 +854,11 @@
+     env->regs[15] &= (env->thumb ? ~1 : ~3);
+     arm_rebuild_hflags(env);
+ 
+-    bql_lock();
+-    arm_call_el_change_hook(env_archcpu(env));
+-    bql_unlock();
++    if (!QLIST_EMPTY(&env_archcpu(env)->el_change_hooks)) {
++        bql_lock();
++        arm_call_el_change_hook(env_archcpu(env));
++        bql_unlock();
++    }
+ }
+ 
+ /* Access to user mode registers from privileged modes.  */
 --- a/target/arm/tcg/tlb-insns.c
 +++ b/target/arm/tcg/tlb-insns.c
 @@ -55,11 +55,26 @@
@@ -1392,7 +1660,28 @@
  /* Returns nonzero if access to the PSR is not permitted.  */
  static int gen_set_psr_im(DisasContext *s, uint32_t mask, int spsr, uint32_t val)
  {
-@@ -5959,7 +6085,9 @@
+@@ -1853,6 +1979,20 @@
+         return;
+     }
+ 
++    /* LightEMU: see helper_count_a32. The virtual counter's offset is always 0 without EL2. */
++    if (cpnum == 15 && is64 && isread && crm == 14 && opc1 <= 1 && s->current_el == 1 && ri->readfn &&
++        !(tb_cflags(s->base.tb) & CF_USE_ICOUNT) && !arm_dc_feature(s, ARM_FEATURE_V8) &&
++        !arm_dc_feature(s, ARM_FEATURE_EL2) && !arm_dc_feature(s, ARM_FEATURE_EL3)) {
++        TCGv_i64 count = tcg_temp_new_i64();
++        TCGv_i32 low = tcg_temp_new_i32(), high = tcg_temp_new_i32();
++
++        gen_helper_count_a32(count, tcg_env);
++        tcg_gen_extr_i64_i32(low, high, count);
++        store_reg(s, rt, low);
++        store_reg(s, rt2, high);
++        return;
++    }
++
+     if ((s->hstr_active && s->current_el == 0) || ri->accessfn ||
+         (ri->fgt && s->fgt_active)) {
+         /*
+@@ -5959,7 +6099,9 @@
          mask |= CPSR_M;
          val |= a->mode;
      }
@@ -1403,7 +1692,7 @@
          gen_set_psr_im(s, mask, 0, val);
      }
      return true;
-@@ -6110,6 +6238,7 @@
+@@ -6110,6 +6252,7 @@
       */
      s->condexec_cond = (cond_mask >> 4) & 0xe;
      s->condexec_mask = cond_mask & 0x1f;
@@ -1411,7 +1700,7 @@
      return true;
  }
  
-@@ -6502,6 +6631,13 @@
+@@ -6502,6 +6645,13 @@
  
      dc->page_start = dc->base.pc_first & TARGET_PAGE_MASK;
  
@@ -1425,7 +1714,7 @@
      /* If architectural single step active, limit to 1.  */
      if (dc->ss_active) {
          dc->base.max_insns = 1;
-@@ -6916,10 +7052,11 @@
+@@ -6916,10 +7066,11 @@
              break;
          case DISAS_UPDATE_NOCHAIN:
              gen_update_pc(dc, curr_insn_len(dc));
@@ -1450,6 +1739,201 @@
      const ARMISARegisters *isar;
      DisasDelayException *delay_excp_list;
  
+--- a/tcg/region.c
++++ b/tcg/region.c
+@@ -28,7 +28,6 @@
+ #include "qemu/mprotect.h"
+ #include "qemu/memalign.h"
+ #include "qemu/cacheinfo.h"
+-#include "qemu/qtree.h"
+ #include "qapi/error.h"
+ #include "tcg/tcg.h"
+ #include "exec/translation-block.h"
+@@ -48,7 +47,12 @@
+ 
+ struct tcg_region_tree {
+     QemuMutex lock;
+-    QTree *tree;
++    /*
++     * LightEMU: in place of a tree. One thread fills a region from its start to its end, so
++     * new blocks nearly always go at the end of this list, which is sorted by address.
++     */
++    TranslationBlock **tbs;
++    size_t n, room;
+     /* padding to avoid false sharing is computed at run-time */
+ };
+ 
+@@ -129,52 +133,24 @@
+ }
+ #endif /* CONFIG_DEBUG_TCG */
+ 
+-/* compare a pointer @ptr and a tb_tc @s */
+-static int ptr_cmp_tb_tc(const void *ptr, const struct tb_tc *s)
++/* How many blocks of the region begin at or before p. */
++static size_t tb_list_upto(const struct tcg_region_tree *rt, const void *p)
+ {
+-    if (ptr >= s->ptr + s->size) {
+-        return 1;
+-    } else if (ptr < s->ptr) {
+-        return -1;
+-    }
+-    return 0;
+-}
++    size_t low = 0, high = rt->n;
+ 
+-static gint tb_tc_cmp(gconstpointer ap, gconstpointer bp, gpointer userdata)
+-{
+-    const struct tb_tc *a = ap;
+-    const struct tb_tc *b = bp;
++    if (high && rt->tbs[high - 1]->tc.ptr <= p) {
++        return high;
++    }
++    while (low < high) {
++        size_t mid = low + (high - low) / 2;
+ 
+-    /*
+-     * When both sizes are set, we know this isn't a lookup.
+-     * This is the most likely case: every TB must be inserted; lookups
+-     * are a lot less frequent.
+-     */
+-    if (likely(a->size && b->size)) {
+-        if (a->ptr > b->ptr) {
+-            return 1;
+-        } else if (a->ptr < b->ptr) {
+-            return -1;
++        if (rt->tbs[mid]->tc.ptr <= p) {
++            low = mid + 1;
++        } else {
++            high = mid;
+         }
+-        /* a->ptr == b->ptr should happen only on deletions */
+-        g_assert(a->size == b->size);
+-        return 0;
+     }
+-    /*
+-     * All lookups have either .size field set to 0.
+-     * From the glib sources we see that @ap is always the lookup key. However
+-     * the docs provide no guarantee, so we just mark this case as likely.
+-     */
+-    if (likely(a->size == 0)) {
+-        return ptr_cmp_tb_tc(a->ptr, b);
+-    }
+-    return ptr_cmp_tb_tc(b->ptr, a);
+-}
+-
+-static void tb_destroy(gpointer value)
+-{
+-    TranslationBlock *tb = value;
+-    qemu_spin_destroy(&tb->jmp_lock);
++    return low;
+ }
+ 
+ static void tcg_region_trees_init(void)
+@@ -187,7 +163,8 @@
+         struct tcg_region_tree *rt = region_trees + i * tree_size;
+ 
+         qemu_mutex_init(&rt->lock);
+-        rt->tree = q_tree_new_full(tb_tc_cmp, NULL, NULL, tb_destroy);
++        rt->tbs = NULL;
++        rt->n = rt->room = 0;
+     }
+ }
+ 
+@@ -223,20 +200,34 @@
+ void tcg_tb_insert(TranslationBlock *tb)
+ {
+     struct tcg_region_tree *rt = tc_ptr_to_region_tree(tb->tc.ptr);
++    size_t at;
+ 
+     g_assert(rt != NULL);
+     qemu_mutex_lock(&rt->lock);
+-    q_tree_insert(rt->tree, &tb->tc, tb);
++    if (rt->n == rt->room) {
++        rt->room = MAX(rt->room * 2, 1024);
++        rt->tbs = g_renew(TranslationBlock *, rt->tbs, rt->room);
++    }
++    at = tb_list_upto(rt, tb->tc.ptr);
++    memmove(rt->tbs + at + 1, rt->tbs + at, (rt->n - at) * sizeof(*rt->tbs));
++    rt->tbs[at] = tb;
++    rt->n++;
+     qemu_mutex_unlock(&rt->lock);
+ }
+ 
+ void tcg_tb_remove(TranslationBlock *tb)
+ {
+     struct tcg_region_tree *rt = tc_ptr_to_region_tree(tb->tc.ptr);
++    size_t at;
+ 
+     g_assert(rt != NULL);
+     qemu_mutex_lock(&rt->lock);
+-    q_tree_remove(rt->tree, &tb->tc);
++    at = tb_list_upto(rt, tb->tc.ptr);
++    if (at && rt->tbs[at - 1] == tb) {
++        qemu_spin_destroy(&tb->jmp_lock);
++        memmove(rt->tbs + at - 1, rt->tbs + at, (rt->n - at) * sizeof(*rt->tbs));
++        rt->n--;
++    }
+     qemu_mutex_unlock(&rt->lock);
+ }
+ 
+@@ -248,15 +239,18 @@
+ TranslationBlock *tcg_tb_lookup(uintptr_t tc_ptr)
+ {
+     struct tcg_region_tree *rt = tc_ptr_to_region_tree((void *)tc_ptr);
+-    TranslationBlock *tb;
+-    struct tb_tc s = { .ptr = (void *)tc_ptr };
++    TranslationBlock *tb = NULL;
++    size_t at;
+ 
+     if (rt == NULL) {
+         return NULL;
+     }
+ 
+     qemu_mutex_lock(&rt->lock);
+-    tb = q_tree_lookup(rt->tree, &s);
++    at = tb_list_upto(rt, (void *)tc_ptr);
++    if (at && (void *)tc_ptr < rt->tbs[at - 1]->tc.ptr + rt->tbs[at - 1]->tc.size) {
++        tb = rt->tbs[at - 1];
++    }
+     qemu_mutex_unlock(&rt->lock);
+     return tb;
+ }
+@@ -291,7 +285,11 @@
+     for (i = 0; i < region.n; i++) {
+         struct tcg_region_tree *rt = region_trees + i * tree_size;
+ 
+-        q_tree_foreach(rt->tree, func, user_data);
++        for (size_t j = 0; j < rt->n; j++) {
++            if (func(&rt->tbs[j]->tc, rt->tbs[j], user_data)) {
++                break;
++            }
++        }
+     }
+     tcg_region_tree_unlock_all();
+ }
+@@ -305,7 +303,7 @@
+     for (i = 0; i < region.n; i++) {
+         struct tcg_region_tree *rt = region_trees + i * tree_size;
+ 
+-        nb_tbs += q_tree_nnodes(rt->tree);
++        nb_tbs += rt->n;
+     }
+     tcg_region_tree_unlock_all();
+     return nb_tbs;
+@@ -319,9 +317,10 @@
+     for (i = 0; i < region.n; i++) {
+         struct tcg_region_tree *rt = region_trees + i * tree_size;
+ 
+-        /* Increment the refcount first so that destroy acts as a reset */
+-        q_tree_ref(rt->tree);
+-        q_tree_destroy(rt->tree);
++        for (size_t j = 0; j < rt->n; j++) {
++            qemu_spin_destroy(&rt->tbs[j]->jmp_lock);
++        }
++        rt->n = 0;
+     }
+     tcg_region_tree_unlock_all();
+ }
 --- a/tcg/tcg-op.c
 +++ b/tcg/tcg-op.c
 @@ -1838,7 +1838,7 @@
@@ -1488,3 +1972,69 @@
  /* Host pointer operations */
  
  void tcg_gen_add_ptr(TCGv_ptr r, TCGv_ptr a, TCGv_ptr b)
+--- a/tcg/tcg.c
++++ b/tcg/tcg.c
+@@ -1949,10 +1949,9 @@
+     tcg_temp_ebb_reset_freed(s);
+ 
+     /* No constant temps have been previously allocated. */
+-    for (int i = 0; i < TCG_TYPE_COUNT; ++i) {
+-        if (s->const_table[i]) {
+-            g_hash_table_remove_all(s->const_table[i]);
+-        }
++    if (unlikely(++s->const_gen == 0)) {
++        memset(s->const_table, 0, sizeof(s->const_table));
++        s->const_gen = 1;
+     }
+ 
+     s->nb_ops = 0;
+@@ -2256,29 +2255,34 @@
+ TCGTemp *tcg_constant_internal(TCGType type, int64_t val)
+ {
+     TCGContext *s = tcg_ctx;
+-    GHashTable *h = s->const_table[type];
+     TCGTemp *ts;
+-
+-    if (h == NULL) {
+-        h = g_hash_table_new(g_int64_hash, g_int64_equal);
+-        s->const_table[type] = h;
+-    }
++    unsigned at;
+ 
+     if (type == TCG_TYPE_I32) {
+         val = (int32_t)val;
+     }
+ 
+-    ts = g_hash_table_lookup(h, &val);
+-    if (ts == NULL) {
+-        ts = tcg_temp_alloc(s);
+-        ts->base_type = type;
+-        ts->type = type;
+-        ts->kind = TEMP_CONST;
+-        ts->temp_allocated = 1;
+-        ts->val = val;
+-        g_hash_table_insert(h, &ts->val, ts);
++    QEMU_BUILD_BUG_ON(TCG_CONST_SLOTS & (TCG_CONST_SLOTS - 1));
++    at = (((uint64_t)val + type) * 0x9e3779b97f4a7c15ull) >> 40;
++    for (;; at++) {
++        at &= TCG_CONST_SLOTS - 1;
++        if (s->const_table[at].gen != s->const_gen) {
++            break;
++        }
++        ts = &s->temps[s->const_table[at].temp];
++        if (ts->val == val && ts->base_type == type) {
++            return ts;
++        }
+     }
+ 
++    ts = tcg_temp_alloc(s);
++    ts->base_type = type;
++    ts->type = type;
++    ts->kind = TEMP_CONST;
++    ts->temp_allocated = 1;
++    ts->val = val;
++    s->const_table[at].gen = s->const_gen;
++    s->const_table[at].temp = temp_idx(ts);
+     return ts;
+ }
+ 

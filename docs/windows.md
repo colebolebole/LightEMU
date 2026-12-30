@@ -54,7 +54,7 @@ On the PC it was made on (GeForce RTX 4070 Ti SUPER, 179 Hz monitor), 2026-12-29
 | | |
 |---|---|
 | First start after importing | 70 s |
-| Later starts | 11 to 16 s |
+| Later starts | 9 to 11 s (2026-12-30; 1.2.0 took 12 s in the same test) |
 | Swiping between home pages | 57 to 60 pictures a second, with single dips to 49 |
 | Processor, at rest and while swiping | 0.08 and 0.8 of one core |
 | Memory | 1.3 to 1.4 GB |

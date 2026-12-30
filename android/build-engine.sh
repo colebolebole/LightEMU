@@ -1,12 +1,15 @@
 #!/bin/sh
 # Builds QEMU with the ranchu board for Android on Windows, from Git Bash or MSYS2.
 #   android/build-engine.sh <work folder without spaces> [arm64|x86_64 ...]
+# android/qemu/engine.profdata tells the compiler which parts of QEMU are used most (docs/android.md, "Profile").
+# PROFILE=make builds a QEMU that measures this, in build folders of its own; PROFILE=none does without.
 # Sources are taken from android/dl (see docs/android.md). Results go to android/out/<abi>/.
 set -e
 H=$(cd "$(dirname "$0")" && pwd)
 NDK=${NDK:-C:/Android/sdk/ndk/29.0.14206865}
 PY=${PY:-C:/Python315/python.exe}
 API=29 # the first with fast thread-local variables, which QEMU uses all the time
+PROFILE=${PROFILE:-use}
 mkdir -p "$1"; W=$(cd "$1" && pwd); shift
 case "$W" in *' '*) echo "QEMU cannot be built in a folder with spaces"; exit 1;; esac
 WW=$(cygpath -m "$W")
@@ -35,6 +38,16 @@ unpack() {
 }
 [ -f unpacked ] || unpack
 sh "$H/qemu/apply.sh" $QEMU
+V= OPT= GEN=
+case $PROFILE in
+make) V=-profile; GEN=-fprofile-generate; OPT="'-fprofile-generate','-fprofile-update=atomic',";;
+use) if [ -f "$H/qemu/engine.profdata" ]; then
+    # Its name changes with its contents, so that everything is built again then.
+    N=$(md5sum < "$H/qemu/engine.profdata" | cut -c1-8); V=-$N; cp "$H/qemu/engine.profdata" $N.profdata
+    # Functions that differ between processors are built as if there were no profile.
+    OPT="'-fprofile-use=$WW/$N.profdata','-Wno-profile-instr-out-of-date','-Wno-profile-instr-unprofiled','-Wno-backend-plugin',"
+  fi;;
+esac
 [ -f $SLIRP/patched ] || { (cd $SLIRP && GIT_CEILING_DIRECTORIES="$W" git apply "$H/support/slirp.patch"); touch $SLIRP/patched; }
 cp "$H/qemu/exports.txt" "$H/qemu/launcher.c" .
 export PATH="$W/bin:$PATH" PYTHONPATH=$WW/py
@@ -104,15 +117,17 @@ X
   fi
   # Again, for changes to our patch.
   run slirp ninja -C slirp-$A libslirp.a; cmp -s slirp-$A/libslirp.a $P/lib/libslirp.a || cp slirp-$A/libslirp.a $P/lib/
-  [ -f qemu-$A/build.ninja ] || run qemu-setup setup qemu-$A $QEMU crossq-$A.txt -Dauto_features=disabled -Dtcg=enabled -Dfdt=system -Dslirp=enabled -Ddefault_devices=false -Dtools=disabled -Dguest_agent=disabled -Ddocs=disabled -Dwerror=false -Dqom_cast_debug=false -Db_pie=false -Db_lto=true -Db_lto_mode=thin -Dwrap_mode=nodownload
-  run qemu-refresh ninja -C qemu-$A build.ninja
+  sed "s|^c_args = \[|&$OPT|; s|^c_link_args = \[|&${GEN:+'$GEN',}|" crossq-$A.txt > crossq-$A$V.txt
+  Q=qemu-$A$V
+  [ -f $Q/build.ninja ] || run qemu-setup setup $Q $QEMU crossq-$A$V.txt -Dauto_features=disabled -Dtcg=enabled -Dfdt=system -Dslirp=enabled -Ddefault_devices=false -Dtools=disabled -Dguest_agent=disabled -Ddocs=disabled -Dwerror=false -Dqom_cast_debug=false -Db_pie=false -Db_lto=true -Db_lto_mode=thin -Dwrap_mode=nodownload
+  run qemu-refresh ninja -C $Q build.ninja
   # Meson writes an empty -rpath here, which would swallow the option after it.
-  sed -i -E 's/"?-Wl,-rpath,"? / /g' qemu-$A/build.ninja
-  run qemu ninja -d keeprsp -C qemu-$A qemu-system-arm
+  sed -i -E 's/"?-Wl,-rpath,"? / /g' $Q/build.ninja
+  run qemu ninja -d keeprsp -C $Q qemu-system-arm
   # The app loads QEMU as a library, so link the same objects again as one. qemu-system-arm only starts that from a shell.
-  (cd qemu-$A && sed -E 's/"?-(no-)?pie"?( |$)/ /g; s/"?-o"? "?qemu-system-arm"?//' qemu-system-arm.rsp > lib.rsp &&
-    $CC @lib.rsp -shared -o liblightemu-qemu.so -Wl,-soname,liblightemu-qemu.so -Wl,--version-script,"$WW/exports.txt" -Wl,-z,max-page-size=16384 -Wl,--no-undefined -llog) > log-$A-lib.txt 2>&1 || { echo "$A: linking failed, see $W/log-$A-lib.txt"; exit 1; }
-  $CC -O2 -s launcher.c -o qemu-$A/launcher -Wl,-rpath,'$ORIGIN' -Wl,-z,max-page-size=16384
-  mkdir -p "$H/out/$A"; $STRIP qemu-$A/liblightemu-qemu.so -o $P/liblightemu-qemu.so; cp $P/liblightemu-qemu.so "$H/out/$A/"; cp qemu-$A/launcher "$H/out/$A/qemu-system-arm"
+  (cd $Q && sed -E 's/"?-(no-)?pie"?( |$)/ /g; s/"?-o"? "?qemu-system-arm"?//' qemu-system-arm.rsp > lib.rsp &&
+    $CC @lib.rsp -shared -o liblightemu-qemu.so -Wl,-soname,liblightemu-qemu.so -Wl,--version-script,"$WW/exports.txt" -Wl,-z,max-page-size=16384 -Wl,--no-undefined -llog $GEN) > log-$A-lib.txt 2>&1 || { echo "$A: linking failed, see $W/log-$A-lib.txt"; exit 1; }
+  $CC -O2 -s launcher.c -o $Q/launcher -Wl,-rpath,'$ORIGIN' -Wl,-z,max-page-size=16384
+  mkdir -p "$H/out/$A${GEN:+-profile}"; $STRIP $Q/liblightemu-qemu.so -o $P/liblightemu-qemu.so; cp $P/liblightemu-qemu.so "$H/out/$A${GEN:+-profile}/"; cp $Q/launcher "$H/out/$A${GEN:+-profile}/qemu-system-arm"
   echo "$A: built"
 ) || exit 1; done

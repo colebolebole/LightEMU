@@ -28,7 +28,7 @@ final class Importer {
     private static native String progress(float[] part);
     private static native String kernel(String dir);
 
-    private static final String KERNEL = "2"; // goes up when core/src/kernel.rs has something new
+    private static final String KERNEL = "3"; // goes up when core/src/kernel.rs has something new
 
     /** Brings the kernel of a T399 up to date that an older version set up. Takes a second, once. */
     static void updateKernel(Phone phone) throws IOException {

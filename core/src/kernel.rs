@@ -1,4 +1,5 @@
-//! Patches Google's "ranchu" emulator kernel: so that NEON code can run, and so that it does not hang.
+//! Patches Google's "ranchu" emulator kernel: so that NEON code can run, and so that it does not hang,
+//! and so that processes start and end faster.
 //!
 //! The kernel turns the floating point unit on when a process first uses it, by trapping the
 //! undefined instruction. It was built without CONFIG_NEON, so its trap handler only knows VFP
@@ -11,6 +12,11 @@
 //! cgroup_attach_task() correctly"). Android moves threads between groups all the time. Moving a single one that is just
 //! ending, or in that group already, went on through the other threads of its process, and if it had gone from their
 //! list meanwhile, the end never came: one core ran for ever, and the phone stood still.
+//!
+//! The kernel is built with a way around a fault of the Cortex-A9 (CONFIG_ARM_ERRATA_720789): it never names the process
+//! whose addresses the cores shall forget. So whenever a process starts or ends, all cores forget all addresses of all
+//! processes, and single pages go from every process. The emulated Cortex-A15 has no such fault, and forgetting too much
+//! costs the emulator dearly. The patch makes it what Linux does without that option.
 use crate::Res;
 use flate2::{read::GzDecoder, write::DeflateEncoder, Compression, Crc};
 use std::io::{Read, Write};
@@ -47,7 +53,54 @@ fn find(d: &[u8], code: &[u32]) -> Option<usize> {
 /// Both do nothing to a kernel that has them already.
 fn patch_image(d: &mut [u8]) -> Res<()> {
     patch_neon(d)?;
-    patch_cgroup(d)
+    patch_cgroup(d)?;
+    patch_tlb(d)
+}
+
+const NOP: u32 = 0xe1a00000;
+/// The ends of three functions in arch/arm: each instruction as it is, and what it becomes.
+const TLB_MM: [(u32, u32); 7] = [ // flush_tlb_mm: r2 is the process's number (ASID)
+    (0xe3130801, 0xe3130801), // tst   r3, #TLB_V6_U_ASID
+    (0x1e082f57, 0x1e082f57), // mcrne p15, 0, r2, c8, c7, 2
+    (0xe3a02000, NOP),        // mov   r2, #0
+    (0xe3130501, 0xe3130501), // tst   r3, #TLB_V7_UIS_ASID
+    (0x1e082f13, 0x1e082f53), // mcrne p15, 0, r2, c8, c3, 0    all of all; 2: all of this process
+    (0xf57ff04f, 0xf57ff04f), // dsb
+    (0xe12fff1e, 0xe12fff1e), // bx    lr
+];
+const TLB_PAGE: [(u32, u32); 7] = [ // flush_tlb_page: r1 is the page and the process's number
+    (0xe3120010, 0xe3120010), // tst   r2, #TLB_V6_U_PAGE
+    (0x1e081f37, 0x1e081f37), // mcrne p15, 0, r1, c8, c7, 1
+    (0xe3c11eff, NOP),        // bic   r1, r1, #0xff0
+    (0xe3c1100f, NOP),        // bic   r1, r1, #0xf
+    (0xe3120601, 0xe3120601), // tst   r2, #TLB_V7_UIS_PAGE
+    (0x1e081f73, 0x1e081f33), // mcrne p15, 0, r1, c8, c3, 3    this page of all; 1: of this process
+    (0xf57ff04f, 0xf57ff04f), // dsb
+];
+const TLB_RANGE: [(u32, u32); 5] = [ // v7wbi_flush_user_tlb_range
+    (0xe20330ff, 0xe20330ff), // and   r3, r3, #0xff            the process's number
+    (0xe3a03000, NOP),        // mov   r3, #0
+    (0xe1830600, 0xe1830600), // orr   r0, r3, r0, lsl #12
+    (0xe1a01601, 0xe1a01601), // lsl   r1, r1, #12
+    (0xee080f73, 0xee080f33), // mcr   p15, 0, r0, c8, c3, 3    as above
+];
+
+fn patch_tlb(d: &mut [u8]) -> Res<()> {
+    for part in [&TLB_MM[..], &TLB_PAGE, &TLB_RANGE] {
+        let (old, new): (Vec<u32>, Vec<u32>) = part.iter().copied().unzip();
+        let (old, new) = (bytes(&old), bytes(&new));
+        // Some have a twin for processors whose cores must be told one by one. It is right there too.
+        let mut found = false;
+        for a in (0..d.len() - 0x100).step_by(4) {
+            found |= d[a..].starts_with(&new);
+            if d[a..].starts_with(&old) {
+                d[a..a + new.len()].copy_from_slice(&new);
+                found = true;
+            }
+        }
+        if !found { return Err(UNKNOWN.into()); }
+    }
+    Ok(())
 }
 
 /// The loop in cgroup_attach_task, from "ent.cgrp == cgrp" to "tsk->flags & PF_EXITING".

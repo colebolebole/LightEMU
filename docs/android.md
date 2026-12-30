@@ -158,6 +158,43 @@ The second round, after `th` and `simpleperf` showed that both emulated cores mo
   the emulated cores are behind while they are busy, so they run at the highest clock the phone allows.
 - Android's log is off, unless the file `log` lies beside the disks in a debug build (or `lelog` is among the kernel's options).
 
+The third round, after `simpleperf` showed that QEMU itself and the phone's kernel each took as much time as the translated code:
+
+- **Fewer system calls and locks** (`speed.patch`). SEV, which Linux does at each release of a spinlock, only wakes a core that sleeps in WFE; WFE
+  looks for 5 microseconds before it sleeps. The clock is read, and system calls and page faults begin and end, without QEMU's big lock, and who wants that
+  lock tries for a moment before sleeping.
+- **Faster translation.** The constants of a block are in a plain table, not in GLib's; the blocks of a region in a sorted list, not in a tree.
+- **The kernel forgets less** (`patch_tlb` in `core/src/kernel.rs`, see Kernel). Starting a process gained most from this.
+- Removing data pages of the kernel no longer searches the jump cache.
+- **Profile.** `android/qemu/engine.profdata` tells the compiler which parts of QEMU are used most.
+
+On a OnePlus CPH2749, averages of two runs each from the same disks, 2026-12-30:
+
+| | 1.2.0 | Third round |
+|---|---|---|
+| Start | 11.3 s | 9.6 s |
+| Music, Contacts | 1.72 s, 1.45 s | 1.12 s, 0.92 s |
+| Calendar, Calculator | 0.76 s, 0.60 s | 0.55 s, 0.47 s |
+| 150 small programs | 1.45 s | 0.92 s |
+| Processor time for all of it | 83 s | 67 s |
+| Swiping | 60 a second | 60 a second |
+
+For about 33 s after it is switched on, the T399 starts Samsung's, Google's and T-Mobile's programs, which fill both cores; swiping then
+pauses for 50 to 200 ms at times. Three cores for that time and two afterwards (all programs in a cpuset of two, those tied to the phone's
+fast cores) were tried on a Galaxy S25+, two cool runs each: 4 pauses over 40 ms instead of 24, but the start took 10.9 s instead of 10.3,
+apps opened up to 5 % slower and it took 10 % more processor time. So it stays at two. Switching a core off makes this kernel panic.
+
+#### Profile
+
+`PROFILE=make sh android/build-engine.sh <work folder> x86_64` builds a QEMU that counts, into `android/out/x86_64-profile`. Run it with
+`LLVM_PROFILE_FILE=<file>.profraw` through a start, some apps and swiping, and end it with `quit` over QMP, or it writes nothing. Then
+`llvm-profdata merge -o android/qemu/engine.profdata <file>.profraw`. The one from x86_64 serves arm64 as well; make a new one after larger
+changes to `speed.patch`. An old one does no harm, it only helps less. `PROFILE=none` builds without.
+
+The Android emulator for x86_64 can run arm64 programs, which tries the parts for phones without one: the app's kernel update works there.
+The arm64 engine only comes as far as Android's first programs (about 38 s), then the emulator's translator runs out of memory for code
+(`mmap_posix.cc` in `engine.log`). Version 1.2.0, which works on phones, ends there in the same way.
+
 `android/build-app.sh <work folder> arm64 test` makes a debug build that installs beside the real app with a T399 of its own; use that for
 measurements. Building the renderer with `GLFLAGS=-DLIGHTEMU_STATS` writes to `engine.log` what each frame takes.
 Tested: 640 checksums in 8 jobs while swiping, 2,500 random actions. Samsung's Settings crashes in such tests by itself, at its
@@ -237,7 +274,9 @@ setup pages Android ignores calls.
 ### Kernel
 
 `core/src/kernel.rs` patches Google's kernel: NEON, and a hang of Linux 3.10.0 in `cgroup_attach_task` (one core loops for ever when a thread
-ends at the wrong moment; it needs apps that start and stop quickly). The app patches the kernel of a T399 that is already set up, once
+ends at the wrong moment; it needs apps that start and stop quickly). The third part is for speed: the kernel works around a fault of the
+Cortex-A9 (`CONFIG_ARM_ERRATA_720789`) by making all cores forget the addresses of all processes whenever one starts or ends. The emulated Cortex-A15
+lacks that fault, so now they forget only that process's. The app patches the kernel of a T399 that is already set up, once
 (`Importer.updateKernel`; raise `KERNEL` there with each new patch). The Windows version does the same at each start (`src/phone.rs`).
 
 ### Files
