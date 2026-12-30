@@ -25,6 +25,7 @@ public final class EngineService extends Service {
     private boolean started;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Music music = new Music(this, main);
+    private OtherSide other; // once the engine starts
 
     /** Whether the T399 is on, also when another process of ours turned it on. */
     static boolean runs(Context c) {
@@ -40,6 +41,7 @@ public final class EngineService extends Service {
                 if (started) return;
                 started = true;
             }
+            main.post(() -> other = new OtherSide(EngineService.this, main));
             Phone phone = new Phone(EngineService.this);
             new Thread(null, () -> {
                 String log = phone.file("engine.log").getPath();
@@ -58,7 +60,11 @@ public final class EngineService extends Service {
             if (s != null) s.release();
         }
         @Override public int frames() { return Engine.frames(); }
-        @Override public void running(boolean on) { main.post(() -> { if (on) music.front(); else music.behind(); }); }
+        @Override public void running(boolean on) { main.post(() -> {
+                if (on) music.front(); else music.behind();
+                if (other != null) other.seen(on);
+            });
+        }
         @Override public void touch(int[] fingers) { Engine.touch(fingers); }
         @Override public void key(int code, boolean down) { Engine.key(code, down); }
         @Override public void off() { turnOff(); }

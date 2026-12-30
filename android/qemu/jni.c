@@ -47,6 +47,16 @@ ENGINE(void, call)(JNIEnv *env, jclass c, jstring number) { with_digits(env, num
 ENGINE(void, hangUp)(JNIEnv *env, jclass c) { app_hang_up(); }
 ENGINE(void, text)(JNIEnv *env, jclass c, jstring pdu) { with_digits(env, pdu, app_text); }
 ENGINE(jint, modem)(JNIEnv *env, jclass c) { return modem_state(); }
+ENGINE(void, answer)(JNIEnv *env, jclass c) { app_answer(); }
+ENGINE(void, sent)(JNIEnv *env, jclass c, jboolean ok) { app_sent(ok); }
+ENGINE(jstring, listen)(JNIEnv *env, jclass c)
+{
+    char *what = app_listen();
+    jstring s = (*env)->NewStringUTF(env, what);
+
+    g_free(what);
+    return s;
+}
 ENGINE(void, files)(JNIEnv *env, jclass c, jint fd)
 {
     if (!app_files(fd)) {

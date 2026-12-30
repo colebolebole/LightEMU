@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds the guest helpers: three programs with devkitARM (freestanding, no libc), and the drivers for sound and screen with the NDK.
+# Builds the guest helpers: three programs with devkitARM (freestanding, no libc), and with the NDK the drivers for sound and
+# screen, and what helps the radio driver.
 cd "$(dirname "$0")"
 CC=${CC:-/opt/devkitpro/devkitARM/bin/arm-none-eabi-gcc}
 for f in lelogd settime receive; do
@@ -7,7 +8,7 @@ for f in lelogd settime receive; do
 done
 NDK=${NDK:-C:/Android/sdk/ndk/29.0.14206865}
 # Android 4.2's linker knows only the old hash table and plain relocations.
-for l in "audio audio.primary.ranchu.so" "hwcomposer hwcomposer.ranchu.so"; do
+for l in "audio audio.primary.ranchu.so" "hwcomposer hwcomposer.ranchu.so" "ril ril.so"; do
   set -- $l
   "$NDK/toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe" --target=armv7a-linux-androideabi21 -O2 -Wall -fPIC -shared -nostdlib \
     -fvisibility=hidden -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -U_FORTIFY_SOURCE -s \

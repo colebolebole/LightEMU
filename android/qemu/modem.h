@@ -19,6 +19,16 @@ void modem_call(const char *number);
 void modem_hang_up(void);
 void modem_text(const char *pdu);
 
+/*
+ * If somebody listens (app_listen), he is told what the T399 does, and may play the other side of that too:
+ *   call <number>   it calls; modem_answer picks up. Else it rings out.
+ *   hold, go        it holds that call, and takes it up again
+ *   end             that call is over
+ *   text <pdu>      it sends a message, an SMS-SUBMIT in hex digits after its centre; modem_sent says whether it went
+ */
+void modem_answer(void);
+void modem_sent(bool ok);
+
 /* On any thread. MODEM_NONE: the T399 has not switched it on. */
 enum { MODEM_NONE, MODEM_IDLE, MODEM_RINGING, MODEM_BUSY };
 int modem_state(void);

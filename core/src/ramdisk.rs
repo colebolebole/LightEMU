@@ -71,7 +71,7 @@ fn trim_init(rc: &str) -> String {
 }
 
 /// The files that are LightEMU's own.
-fn ours() -> [(&'static str, u32, &'static [u8]); 8] {
+fn ours() -> [(&'static str, u32, &'static [u8]); 9] {
     [
         ("init.ranchu.rc", 0o100750, include_bytes!("../../guest/init.ranchu.rc")),
         ("lightemu/clock.sh", EXE, include_bytes!("../../guest/clock.sh")),
@@ -79,6 +79,7 @@ fn ours() -> [(&'static str, u32, &'static [u8]); 8] {
         ("lightemu/settime", EXE, include_bytes!("../../guest/settime")),
         ("lightemu/receive", EXE, include_bytes!("../../guest/receive")),
         ("lightemu/lelogd", EXE, include_bytes!("../../guest/lelogd")),
+        ("lightemu/ril.so", FILE, include_bytes!("../../guest/ril.so")),
         ("vendor/lib/hw/hwcomposer.ranchu.so", FILE, include_bytes!("../../guest/hwcomposer.ranchu.so")),
         // The kernel has no sound driver; this one sends the sound through the emulator's pipe.
         ("vendor/lib/hw/audio.primary.ranchu.so", FILE, include_bytes!("../../guest/audio.primary.ranchu.so")),

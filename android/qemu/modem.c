@@ -3,14 +3,15 @@
  *
  * It has a SIM card, a network with good reception, and mobile data, which is the emulated
  * Ethernet card under another name. There is nobody on the network: a call rings out without
- * an answer, and a text message is refused rather than reported as sent. Calls and messages
- * that come in are the app's play.
+ * an answer, and a text message is refused rather than reported as sent, unless the app plays
+ * the other side. Calls and messages that come in are always the app's play.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "qemu/osdep.h"
 #include "qemu/log.h"
 #include "qemu/timer.h"
+#include "app.h"
 #include "modem.h"
 #ifdef __ANDROID__
 #include <sys/system_properties.h>
@@ -23,19 +24,22 @@
 #define SIGNAL_BARS 5
 #define RING_TIME 15000 /* ms until an unanswered call ends */
 #define RING_TIME_IN 30000 /* the same for one that comes in */
+#define SENDING_TIME 5000 /* ms that the app has to say whether a message went */
 #define LONGEST 4096
 
 struct Modem {
     void (*wake)(void *);
     void *owner;
     GString *in, *out;
-    QEMUTimer *call_end;
+    QEMUTimer *call_end, *text_end;
     char number[84];    /* of the call, or empty */
     int call;           /* its state */
     bool incoming;
     char apn[104];
     char zone[96];      /* the time zone the guest was last told of */
     bool on, data, text; /* text: the next input is a message, up to Ctrl-Z */
+    bool sending;       /* the app has the message */
+    uint8_t sent;       /* how many went: their number */
 };
 
 enum { CALL_ACTIVE, CALL_HELD, CALL_DIALING, CALL_ALERTING, CALL_INCOMING }; /* as +CLCC numbers them */
@@ -122,13 +126,21 @@ static void sim_access(GString *out, const char *args)
 
 /* ---- Calls ---- */
 
+static void forget_call(Modem *m)
+{
+    timer_del(m->call_end);
+    if (m->number[0] && !m->incoming) {
+        app_tell("end");
+    }
+    m->number[0] = 0;
+}
+
 static void call_end(void *opaque)
 {
     Modem *m = opaque;
 
-    timer_del(m->call_end);
     if (m->number[0]) {
-        m->number[0] = 0;
+        forget_call(m);
         tell_state(m);
         g_string_append(m->out, "\r\nNO CARRIER\r\n");
         m->wake(m->owner);
@@ -154,6 +166,7 @@ static void dial(Modem *m, const char *number)
     m->incoming = false;
     timer_mod(m->call_end, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + RING_TIME);
     g_string_append(m->out, "OK\r\n");
+    app_tell("call %s", m->number);
 }
 
 void modem_call(const char *number)
@@ -186,6 +199,17 @@ static void answer(Modem *m)
     m->call = CALL_ACTIVE;
 }
 
+void modem_answer(void)
+{
+    Modem *m = modem;
+
+    if (m && m->number[0] && m->call == CALL_ALERTING) {
+        answer(m);
+        g_string_append(m->out, "\r\nRING\r\n"); /* the driver takes it for: look at the calls again */
+        m->wake(m->owner);
+    }
+}
+
 /* AT+CHLD: what to do with calls. There is only ever one. */
 static void handle_call(Modem *m, char what)
 {
@@ -194,10 +218,12 @@ static void handle_call(Modem *m, char what)
             answer(m);
         } else if (m->call == CALL_ACTIVE || m->call == CALL_HELD) {
             m->call = m->call == CALL_ACTIVE ? CALL_HELD : CALL_ACTIVE;
+            if (!m->incoming) {
+                app_tell(m->call == CALL_HELD ? "hold" : "go");
+            }
         }
     } else if (what != '2') {
-        timer_del(m->call_end);
-        m->number[0] = 0;
+        forget_call(m);
     }
 }
 
@@ -208,6 +234,44 @@ void modem_text(const char *pdu)
     if (modem && modem->on) {
         g_string_append_printf(modem->out, "\r\n+CMT: ,%zu\r\n%s\r\n", strlen(pdu) / 2 - 1, pdu);
         modem->wake(modem->owner);
+    }
+}
+
+static void text_end(Modem *m, bool ok)
+{
+    timer_del(m->text_end);
+    m->sending = false;
+    if (ok) {
+        g_string_append_printf(m->out, "\r\n+CMGS: %d\r\n\r\nOK\r\n", m->sent++);
+    } else {
+        g_string_append(m->out, "\r\n+CMS ERROR: 38\r\n"); /* network out of order */
+    }
+}
+
+void modem_sent(bool ok)
+{
+    if (modem && modem->sending) {
+        text_end(modem, ok);
+        modem->wake(modem->owner);
+    }
+}
+
+static void text_late(void *opaque)
+{
+    modem_sent(false);
+}
+
+/* The guest's message is in m->in. */
+static void send_text(Modem *m)
+{
+    m->text = false;
+    m->sending = m->on && m->in->len && !m->in->str[strspn(m->in->str, "0123456789abcdefABCDEF")] &&
+                 app_tell("text %s", m->in->str);
+    g_string_truncate(m->in, 0);
+    if (m->sending) {
+        timer_mod(m->text_end, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + SENDING_TIME);
+    } else {
+        text_end(m, false);
     }
 }
 
@@ -399,11 +463,13 @@ void modem_send(Modem *m, const uint8_t *data, size_t size)
 
         if (m->text) {
             if (c == 0x1a) {
-                m->text = false;
-                g_string_append(m->out, "\r\n+CMS ERROR: 38\r\n"); /* network out of order */
+                send_text(m);
             } else if (c == 0x1b) {
                 m->text = false;
+                g_string_truncate(m->in, 0);
                 g_string_append(m->out, "\r\nOK\r\n");
+            } else if (g_ascii_isalnum(c) && m->in->len < LONGEST) {
+                g_string_append_c(m->in, c);
             }
         } else if (c == '\r') {
             command(m, m->in->str);
@@ -440,6 +506,7 @@ Modem *modem_new(void (*wake)(void *), void *owner)
     m->in = g_string_new(NULL);
     m->out = g_string_new(NULL);
     m->call_end = timer_new_ms(QEMU_CLOCK_REALTIME, call_end, m);
+    m->text_end = timer_new_ms(QEMU_CLOCK_REALTIME, text_late, NULL);
     modem = m;
     tell_state(m);
     return m;
@@ -451,7 +518,9 @@ void modem_free(Modem *m)
         modem = NULL;
         tell_state(NULL);
     }
+    forget_call(m);
     timer_free(m->call_end);
+    timer_free(m->text_end);
     g_string_free(m->in, true);
     g_string_free(m->out, true);
     g_free(m);

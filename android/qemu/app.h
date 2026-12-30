@@ -18,6 +18,9 @@ void pipe_ask_music(void);
 /* A socket whose other end sends files as guest/receive.c wants them. Takes it over. */
 void pipe_files(int fd);
 
+/* For who listens to app_listen. False if nobody does. */
+bool G_GNUC_PRINTF(1, 2) app_tell(const char *what, ...);
+
 /* On any thread. */
 void pipe_set_window(struct ANativeWindow *window);
 int pipe_frames(void); /* how many the guest has shown */
@@ -34,6 +37,10 @@ void app_text(const char *pdu);
 bool app_files(int fd);
 void app_ask_music(void);
 void app_wake(void); /* lights the guest's screen */
+void app_answer(void);
+void app_sent(bool ok);
+/* Waits for what the guest's modem has to tell, one line of modem.h at a time. Free it with g_free. */
+char *app_listen(void);
 
 int lightemu_run(int argc, char **argv);
 /* The platform's own part: called once, before the guest runs. */

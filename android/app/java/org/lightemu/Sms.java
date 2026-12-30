@@ -6,7 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.TimeZone;
 
-/** Text messages as a phone gets them from the network: SMS-DELIVER of 3GPP TS 23.040. */
+/** Text messages as a phone gets them from the network, SMS-DELIVER of 3GPP TS 23.040, and as it sends them, SMS-SUBMIT. */
 final class Sms {
     static final int LONGEST = 1000, LONGEST_NAME = 11;
     private static final int WHOLE = 70, PART = 67; // UTF-16 units in a message, and in a part of a longer one
@@ -40,6 +40,41 @@ final class Sms {
             all.add(s.toString());
         }
         return all;
+    }
+
+    /** Of a message that the T399 sends: for whom it is, and whether no more parts of it follow. */
+    static final class Sent {
+        final String to;
+        final boolean last;
+        Sent(String to, boolean last) { this.to = to; this.last = last; }
+    }
+
+    /** Null if it is not such a message. {@code pdu} is in hex digits, after the message centre. */
+    static Sent sent(String pdu) {
+        try {
+            int[] b = new int[pdu.length() / 2];
+            for (int i = 0; i < b.length; i++) b[i] = Integer.parseInt(pdu.substring(i * 2, i * 2 + 2), 16);
+            int at = 1 + b[0], first = b[at], digits = b[at + 2], type = b[at + 3];
+            if ((first & 3) != 1) return null;
+            at += 4;
+            StringBuilder to = new StringBuilder((type & 0x70) == 0x10 ? "+" : "");
+            for (int i = 0; i < digits; i++) to.append("0123456789*#???f".charAt(b[at + i / 2] >> i % 2 * 4 & 15));
+            if (number(to.toString()) == null) return null;
+            at += (digits + 1) / 2 + 2; // and what kind of message it is
+            int until = first >> 3 & 3; // how long it is valid
+            at += (until == 0 ? 0 : until == 2 ? 1 : 7) + 1;
+            boolean last = true;
+            if ((first & 0x40) != 0) { // it begins with a header, which tells the parts of a long one
+                int end = at + 1 + b[at];
+                for (at++; at < end; at += 2 + b[at + 1]) {
+                    if (b[at] == 0) last = b[at + 3] == b[at + 4];
+                    else if (b[at] == 8) last = b[at + 4] == b[at + 5];
+                }
+            }
+            return new Sent(to.toString(), last);
+        } catch (IndexOutOfBoundsException | NumberFormatException e) {
+            return null;
+        }
     }
 
     private static void hex(StringBuilder s, int b) { s.append(String.format("%02x", b & 0xff)); }

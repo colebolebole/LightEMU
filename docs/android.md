@@ -259,7 +259,7 @@ system. It sends AT commands through the pipe `qemud:gsm`, unframed, and `modem.
 - Mobile data: "connects" to `eth0`, which already has its address, so it needs nothing more.
 - Time zone: sent with the network's name, as real networks do, from the Android device's own setting.
 - Calls ring for 15 seconds and end; text messages are refused (`+CMS ERROR: 38`). Nobody is there to receive either,
-  so nothing is ever reported as answered or sent. This includes emergency calls.
+  so nothing is reported as answered or sent, unless the user has set the number up to answer. Emergency calls never are.
 
 `-d unimp` logs commands that the modem does not know. Turning mobile data off also cuts `adb`, which uses the same card.
 
@@ -270,6 +270,20 @@ answered, held and ended from either side; there is only ever one call. A text i
 `modem.c` hands over as `+CMT`: always in UTF-16, in parts if it is longer than 70 characters, from a number or a name of up to
 11 characters. While the T399 is busy, for instance soon after its first start, a text can take a minute to appear. During the
 setup pages Android ignores calls.
+
+"Numbers that answer" in the same menu is for calls and texts that the T399 makes. `modem.c` tells of them (`app_listen`; the lines are
+in `modem.h`), and `OtherSide.java`, in the engine's process, looks the number up in the list that `Answers.java` keeps in `files/answers`:
+
+- A call is picked up after 4 seconds; Android's MediaPlayer plays the sound, a copy of the user's file, and then the other side hangs up. It pauses
+  while the call is on hold or the user looks at another app.
+- A text is reported as sent, and the reply comes 3 seconds later; for a long one after its last part. Other texts are refused as before,
+  also if the app gives no answer within 5 seconds.
+- Numbers are the same with or without a country code if 7 digits agree at the end. One entry may stand for all other numbers. Emergency
+  numbers cannot be entered, and that entry does not count for them.
+
+Android sends all parts of a long text but the last with a request that the reference radio driver does not know, so they always failed.
+`guest/ril.c`, preloaded into `rild`, makes ordinary ones of them. The Windows version has that too, but no numbers that answer yet: without a
+listener the modem refuses all texts.
 
 ### Kernel
 

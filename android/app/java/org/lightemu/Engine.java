@@ -21,6 +21,12 @@ final class Engine {
     static native void call(String number);
     static native void hangUp();
     static native void text(String pdu);
+    /** Waits for what the T399's modem has to tell: see android/qemu/modem.h. */
+    static native String listen();
+    /** Picks up the call that the T399 makes. */
+    static native void answer();
+    /** Whether the message that the T399 sends has gone. */
+    static native void sent(boolean ok);
     /** Whether something plays, or did until a few seconds ago. */
     static native boolean sounds();
     /** Asks the T399 whether a music player is at work. The answer comes to music(): 1 or 0, and -1 until then. */

@@ -15,7 +15,8 @@
 
 /* What the app asks for, in order. QEMU's own thread does it. */
 typedef struct {
-    enum { DO_TOUCH, DO_KEY, DO_RUN, DO_OFF, DO_CALL, DO_HANG_UP, DO_TEXT, DO_FILES, DO_ASK_MUSIC, DO_WAKE } what;
+    enum { DO_TOUCH, DO_KEY, DO_RUN, DO_OFF, DO_CALL, DO_HANG_UP, DO_TEXT, DO_FILES, DO_ASK_MUSIC, DO_WAKE, DO_ANSWER,
+           DO_SENT } what;
     int a, b, c;
     char *text; /* or fingers, or NULL */
 } Request;
@@ -23,6 +24,12 @@ typedef struct {
 static QemuMutex lock;
 static GQueue requests = G_QUEUE_INIT;
 static QEMUBH *bh;
+
+/* What the app is to hear, in order. This lock exists before QEMU runs, as the app may listen that early. */
+static GMutex told_lock;
+static GCond told_more;
+static GQueue told = G_QUEUE_INIT;
+static bool listening;
 
 static void serve(void *opaque)
 {
@@ -80,6 +87,12 @@ static void serve(void *opaque)
         case DO_WAKE:
             pipe_tell_guest("wake\n");
             break;
+        case DO_ANSWER:
+            modem_answer();
+            break;
+        case DO_SENT:
+            modem_sent(r->a);
+            break;
         }
     }
 }
@@ -122,7 +135,39 @@ void app_hang_up(void) { request(DO_HANG_UP, 0, 0, 0); }
 void app_text(const char *pdu) { request_text(DO_TEXT, 0, 0, 0, g_strdup(pdu)); }
 void app_ask_music(void) { request(DO_ASK_MUSIC, 0, 0, 0); }
 void app_wake(void) { request(DO_WAKE, 0, 0, 0); }
+void app_answer(void) { request(DO_ANSWER, 0, 0, 0); }
+void app_sent(bool ok) { request(DO_SENT, ok, 0, 0); }
 bool app_files(int fd) { return request_text(DO_FILES, fd, 0, 0, NULL); }
+
+bool app_tell(const char *what, ...)
+{
+    va_list args;
+    bool heard;
+
+    g_mutex_lock(&told_lock);
+    heard = listening;
+    if (heard) {
+        va_start(args, what);
+        g_queue_push_tail(&told, g_strdup_vprintf(what, args));
+        va_end(args);
+        g_cond_signal(&told_more);
+    }
+    g_mutex_unlock(&told_lock);
+    return heard;
+}
+
+char *app_listen(void)
+{
+    char *what;
+
+    g_mutex_lock(&told_lock);
+    listening = true;
+    while (!(what = g_queue_pop_head(&told))) {
+        g_cond_wait(&told_more, &told_lock);
+    }
+    g_mutex_unlock(&told_lock);
+    return what;
+}
 
 __attribute__((visibility("default"))) int lightemu_run(int argc, char **argv)
 {

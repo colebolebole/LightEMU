@@ -49,7 +49,7 @@ import java.util.List;
 
 /** Setting up, turning on, and the T399's screen. */
 public final class MainActivity extends Activity implements PhoneView.Listener, SurfaceHolder.Callback {
-    private static final int FIRMWARE = 1, GOOGLE = 2, FILES = 3;
+    private static final int FIRMWARE = 1, GOOGLE = 2, FILES = 3, SOUND = 4;
     private static Uri firmware, google; // for as long as the process lives
     private static boolean on;           // the engine runs, for a new screen in the same process
 
@@ -60,6 +60,7 @@ public final class MainActivity extends Activity implements PhoneView.Listener, 
     private PhoneView view;
     private FrameLayout all;
     private View cover;
+    private java.util.function.Consumer<Uri> soundChosen; // while the user chooses one
     private List<Uri> waiting; // files that were chosen before the engine was there again
 
     @Override protected void onCreate(Bundle b) {
@@ -217,6 +218,10 @@ public final class MainActivity extends Activity implements PhoneView.Listener, 
             return;
         }
         if (i.getData() == null) return;
+        if (what == SOUND) {
+            if (soundChosen != null) soundChosen.accept(i.getData());
+            return;
+        }
         if (what == FIRMWARE) firmware = i.getData(); else google = i.getData();
         showSetup(null);
     }
@@ -382,12 +387,14 @@ public final class MainActivity extends Activity implements PhoneView.Listener, 
         int m = modem();
         String call = m == Engine.RINGING ? "Stop ringing" : m == Engine.BUSY ? "End the call from the other side" : "Fake call";
         new AlertDialog.Builder(this)
-            .setItems(new String[] { call, "Fake text", "Import files", "Turn off" }, (d, which) -> {
+            .setItems(new String[] { call, "Fake text", "Numbers that answer", "Import files", "Turn off" }, (d, which) -> {
                 if (which == 0) {
                     if (m == Engine.RINGING || m == Engine.BUSY) call(IEngine::hangUp); else if (ready()) fakeCall();
                 } else if (which == 1) {
                     if (ready()) fakeText();
                 } else if (which == 2) {
+                    showAnswers();
+                } else if (which == 3) {
                     chooseFiles();
                 } else {
                     powerHeld();
@@ -424,15 +431,19 @@ public final class MainActivity extends Activity implements PhoneView.Listener, 
     private interface Done { boolean now(); }
 
     /** The dialog stays while {@code done} is not satisfied. */
-    private void ask(String title, LinearLayout form, String yes, Done done) {
+    private AlertDialog ask(String title, LinearLayout form, String yes, Done done) { return ask(title, form, yes, done, null, null); }
+
+    /** With a third button, unless {@code other} is null. */
+    private AlertDialog ask(String title, LinearLayout form, String yes, Done done, String other, Runnable otherwise) {
         ScrollView s = new ScrollView(this);
         s.addView(form);
         AlertDialog d = new AlertDialog.Builder(this).setTitle(title).setView(s).setNegativeButton("Cancel", null)
-            .setPositiveButton(yes, null).create();
+            .setPositiveButton(yes, null).setNeutralButton(other, (e, w) -> otherwise.run()).create();
         d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         d.show();
         d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> { if (done.now()) d.dismiss(); });
         form.getChildAt(0).requestFocus();
+        return d;
     }
 
     private String last(String what) { return getPreferences(MODE_PRIVATE).getString(what, ""); }
@@ -452,6 +463,144 @@ public final class MainActivity extends Activity implements PhoneView.Listener, 
             if (modem() == Engine.IDLE) call(e -> e.call(n)); else say("The T399 cannot take a call now.");
             return true;
         });
+    }
+
+    /** The numbers that answer when the T399 calls or texts them. */
+    private void showAnswers() {
+        List<Answers.Answer> known = new Answers(this).all();
+        List<String> lines = new ArrayList<>();
+        for (Answers.Answer a : known) {
+            lines.add((a.number.isEmpty() ? "All other numbers" : a.number) + "\n"
+                + (a.sound.isEmpty() ? "" : "Calls: " + a.soundName) + (a.sound.isEmpty() || a.reply.isEmpty() ? "" : "\n")
+                + (a.reply.isEmpty() ? "" : "Texts: " + a.reply.replace('\n', ' ')));
+        }
+        lines.add("Add a number");
+        android.widget.ArrayAdapter<String> list = new android.widget.ArrayAdapter<String>(this, 0, lines) {
+            @Override public View getView(int at, View old, android.view.ViewGroup in) {
+                TextView t = old != null ? (TextView) old : new TextView(MainActivity.this);
+                android.text.SpannableString s = new android.text.SpannableString(getItem(at));
+                int first = getItem(at).indexOf('\n');
+                if (first > 0) {
+                    s.setSpan(new android.text.style.RelativeSizeSpan(0.8f), first, s.length(), 0);
+                    s.setSpan(new android.text.style.ForegroundColorSpan(0xFF9FB0BF), first, s.length(), 0);
+                }
+                t.setText(s);
+                t.setTextSize(16);
+                t.setTextColor(at < known.size() ? Color.WHITE : 0xFF4FC3F7);
+                t.setMaxLines(4);
+                t.setEllipsize(TextUtils.TruncateAt.END);
+                t.setPadding(dp(24), dp(12), dp(24), dp(12));
+                return t;
+            }
+        };
+        new AlertDialog.Builder(this).setTitle("Numbers that answer").setNegativeButton("Close", null)
+            .setAdapter(list, (d, at) -> editAnswer(known, at < known.size() ? known.get(at) : null)).show();
+    }
+
+    private void editAnswer(List<Answers.Answer> known, Answers.Answer old) {
+        Answers store = new Answers(this);
+        Answers.Answer a = new Answers.Answer(); // what it becomes; `old` stays as it is until then
+        if (old != null) {
+            a.sound = old.sound;
+            a.soundName = old.soundName;
+        }
+        boolean[] copying = { false };
+        LinearLayout p = form();
+        EditText number = field(p, "Number (empty: all others)", InputType.TYPE_CLASS_PHONE, 30, old == null ? "" : old.number);
+        text(p, "When the T399 calls it", 14, Color.WHITE, 16);
+        Button sound = button(p, "", Look.PLAIN, 6, () -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(Intent.EXTRA_MIME_TYPES, new String[] { "audio/*", "video/*", "application/ogg" });
+            try {
+                startActivityForResult(i, SOUND);
+            } catch (ActivityNotFoundException e) {
+                say("This phone has no app for choosing files.");
+            }
+        });
+        Button none = button(p, "Remove the sound", Look.QUIET, 0, null);
+        Runnable show = () -> {
+            sound.setText(copying[0] ? "Copying…" : a.sound.isEmpty() ? "Choose a sound" : a.soundName);
+            sound.setEnabled(!copying[0]);
+            none.setVisibility(a.sound.isEmpty() || copying[0] ? View.GONE : View.VISIBLE);
+        };
+        none.setOnClickListener(v -> { a.sound = a.soundName = ""; show.run(); });
+        show.run();
+        text(p, "It picks up after a few seconds, plays the sound and hangs up. Without a sound it rings and nobody answers.", 13, 0xFF9FB0BF, 4);
+        text(p, "When the T399 texts it", 14, Color.WHITE, 16);
+        EditText reply = field(p, "Automatic reply", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT, Sms.LONGEST, old == null ? "" : old.reply);
+        reply.setMaxLines(6);
+        text(p, "Without a reply, texts to it are not sent.", 13, 0xFF9FB0BF, 4);
+
+        soundChosen = u -> {
+            String called = name(u);
+            copying[0] = true;
+            show.run();
+            new Thread(() -> {
+                String file = null, problem = null;
+                try {
+                    file = store.copy(this, u);
+                } catch (IOException e) {
+                    problem = e.getMessage();
+                }
+                String f = file, why = problem;
+                runOnUiThread(() -> {
+                    copying[0] = false;
+                    if (f != null) {
+                        a.sound = f;
+                        a.soundName = called;
+                    } else {
+                        say(why);
+                    }
+                    show.run();
+                });
+            }, "sound").start();
+        };
+
+        AlertDialog d = ask(old == null ? "Add a number" : "Number that answers", p, "Save", () -> {
+            String n = number.getText().toString().trim();
+            String wrong = n.isEmpty() ? null : Sms.number(n) == null ? "Enter a phone number"
+                : Answers.emergency(n) ? "Emergency numbers cannot be used" : null;
+            for (Answers.Answer o : known) {
+                if (o != old && wrong == null && (n.isEmpty() ? o.number.isEmpty() : Answers.same(o.number, n))) wrong = "This number is in the list already";
+            }
+            if (wrong != null) {
+                number.setError(wrong);
+                number.requestFocus();
+                return false;
+            }
+            if (copying[0]) {
+                say("The sound is still being copied.");
+                return false;
+            }
+            a.number = n;
+            a.reply = reply.getText().toString().trim();
+            if (a.sound.isEmpty() && a.reply.isEmpty()) {
+                say("Choose a sound, or enter a reply.");
+                return false;
+            }
+            List<Answers.Answer> all = new ArrayList<>(known);
+            if (old == null) all.add(a); else all.set(all.indexOf(old), a);
+            return save(store, all);
+        }, old == null ? null : "Delete", () -> {
+            List<Answers.Answer> all = new ArrayList<>(known);
+            all.remove(old);
+            save(store, all);
+        });
+        d.setOnDismissListener(x -> soundChosen = null);
+        // The keyboard would hide half of it: only when it is asked for.
+        d.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+    }
+
+    private boolean save(Answers store, List<Answers.Answer> all) {
+        try {
+            store.save(all);
+        } catch (IOException e) {
+            say("This could not be saved: " + e.getMessage());
+            return false;
+        }
+        later.post(this::showAnswers);
+        return true;
     }
 
     private void fakeText() {

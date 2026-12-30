@@ -30,6 +30,7 @@
 | 🚀 **Fast** | Drawn by your own graphics chip, at up to 60 frames a second |
 | 🔊 **Sound** | On Android, music plays on behind other apps and with the screen off |
 | 📞 **Fake calls and texts** | Let the T399 ring, or receive a text from anyone you like |
+| 💬 **Numbers that answer** (Android) | Call a number and hear your own sound, or text it and get your own automatic reply |
 | 📁 **File import** | Music, photos and videos go straight into its Download folder |
 | 🤏 **Touch and zoom** | Up to ten fingers on Android, Ctrl + drag on Windows |
 | 🌐 **Internet** | Through an emulated 4G connection |
@@ -52,7 +53,7 @@ Neither is signed by a known publisher, so Windows and Android warn about them. 
 
 ## 🎮 Use it
 
-**On Android**, tap **Turn on**. The three dots at the bottom right have fake calls, fake texts, file import and **Turn off**.
+**On Android**, tap **Turn on**. The three dots at the bottom right have fake calls, fake texts, numbers that answer, file import and **Turn off**.
 
 **On Windows**, start `lightemu.exe` and press **Turn on**. The T399 gets a window of its own.
 

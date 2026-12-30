@@ -66,6 +66,7 @@ service lehost /system/bin/sh /lightemu/host.sh
     oneshot
 service ril-daemon /lightemu/rild
     class main
+    setenv LD_PRELOAD /lightemu/ril.so
     socket rild stream 660 root radio
     socket rild-debug stream 660 radio system
     user root
